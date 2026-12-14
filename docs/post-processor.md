@@ -1,0 +1,63 @@
+# WM-100 后处理接口
+
+[XM100-V06-AC-INDEX.cps](../fusion/post/XM100-V06-AC-INDEX.cps) 由 Fusion 内置的 Autodesk CAM 后处理引擎执行。Fusion 提供机床定义、工序、刀具和刀路事件。外部程序可读取 CPS 导出的作业包，独立仿真所需的机床几何与运动学见[坐标说明](coordinates.md)。
+
+## 调用入口
+
+| Fusion 入口 | 触发条件 | 输出 |
+| --- | --- | --- |
+| NC 程序 → 后处理 | 使用配套 CPS | UTF-8 编码的毫米制 `.nc` 文件 |
+| 使用机床进行仿真 | `getSimulationStreamPath()` 返回非空路径 | 向 Fusion 提交机床运动。通过回放检查后，加入换刀和对刀动作 |
+| NC 程序 → 后处理，启用“导出外部仿真包” | 同一设置、同一工件偏置，具备有效起始毛坯 | 在 NC 文件旁另建目录，写入 STL 和 `manifest.json` |
+
+机床仿真期间不导出作业包。刀库辅助轴运动仅提交给仿真引擎，不写入常规 NC。
+
+### 机床与属性
+
+按[安装说明](install.md)绑定本地后处理器 `user://XM100-V06-AC-INDEX.cps`。V06.1-1216 沿用内部型号 `WM-100-FusionSim-ATC-V06-1215`。该型号在仿真启动时检查机床说明中的 `ATC R1` 标记。
+
+| 后处理器属性 | 类型与默认值 | 作用 |
+| --- | --- | --- |
+| `wm100ExportSimulationPackage` | 布尔值，`false` | 启用外部仿真包导出 |
+| `wm100ProbeReferenceGaugeMm` | 数值，`60.739476` mm | 录制对刀回放时基准刀具总成从主轴量规线到刀尖的长度。仅用于回放计算，须为正值 |
+
+## CPS 回调
+
+| 阶段 | 接口与行为 |
+| --- | --- |
+| 初始化 | `onOpen()` 通过 [MachineConfiguration](https://cam.autodesk.com/posts/reference/classMachineConfiguration.html) 核对 A/C 转台布局。非毫米制、未启用标准 G68.2 倾斜工作平面或存在同时多轴切削时停止输出。 |
+| 工序与运动 | `onSection()` 读取当前工序、刀具和工作平面。`onRapid()`、`onLinear()`、`onCircular()` 分别处理快移、直线和圆弧。 |
+| 钻孔 | `onCyclePoint(x, y, z)` 处理孔位。适用固定循环时，等啄深且无停留的深孔使用 G83。递减啄深或孔底停留触发 [expandCyclePoint()](https://cam.autodesk.com/posts/reference/classPostProcessor.html)，逐孔展开。 |
+| 手动 NC | `onPassThrough(text)` 保留括号注释中的逗号，拒绝直接透传 M6/M06。手动 M654 须独立成段，指定刀号时须与计划刀号一致。 |
+| 结束 | `onClose()` 完成程序收尾。启用导出时，`registerTerminationHandler()` 注册的处理函数核对最终 NC 与各网格，最后写入清单。 |
+
+### 刀库运动
+
+CPS 对内置关键帧插值，通过 [Simulation](https://cam.autodesk.com/posts/reference/classSimulation.html) 的 `setTargetByName()` 设置各轴目标，再调用 `moveToTargetInMachineCoords()` 同步提交。U、V 使用毫米，V 相对 U。MagLid、MagB、MagC、MagA、MagD 使用弧度。[刀库轨迹 CSV](../data/magazine.csv) 供独立实现使用，其中角度以度记录，`step` 表示运动进度。
+
+首刀按已装入主轴处理，刀号改变时触发刀库收放。若出现 `WM-100 tool replay skipped`，本次仿真跳过专用回放。检查自动刀位、刀柄、量规长度、行程、可选工序及每工序安全启动设置。详见[验证范围](validation.md)。
+
+## 外部仿真包
+
+同一 NC 重复导出时，目录名依次追加 `-2`、`-3` 等后缀。以下为目录示例。
+
+```text
+part.nc
+part.nc.wm100-<CRC32>/
+├── manifest.json
+├── stock.stl
+├── part.stl       （可选）
+└── fixture.stl    （可选）
+```
+
+只读取存在完整 `manifest.json` 的目录。清单采用 UTF-8 JSON，`schema` 为 `wm100.simulation/1`。所有网格均为二进制 STL，单位为毫米，使用 Fusion 设置的工件坐标系（WCS）。
+
+| 清单字段 | 读取规则 |
+| --- | --- |
+| `nc.file`、`nc.bytes`、`nc.crc32` | 在包的上一级目录定位 NC，核对字节数及八位小写十六进制 CRC32。相同 NC 可能对应不同余料，还需核对起始工序。 |
+| `stock_mm`、`stock_mesh` | 前者为原始毛坯外框尺寸。后者引用所选首道工序开始前的实际网格，包含 `initial_bounds_mm` 和当前 `bounds_mm`。单独输出中间工序时，应加载该网格还原余料。 |
+| `part_mesh`、`fixture_mesh` | 可用时提供文件名、字节数、CRC32、三角面数与包围盒。缺失时为 `null`。夹具网格为合并几何。 |
+| `operations[]`、`tools[]` | 按出码顺序读取工序，以从零开始的 `tool_index` 关联刀具总成。同一刀号可能对应不同刀杆、刀柄或伸出量。 |
+| `setup`、`work_offset`、`issues[]` | 标识设置、工件偏置号和需核对的项目。将网格叠加到机架坐标系前，还需取得实际装夹变换。 |
+
+跨设置、跨工件偏置、几何来源变化或缺少有效毛坯时，CPS 发出警告并跳过作业包导出。CPS 使用 [Mesh.loadMesh()](https://cam.autodesk.com/posts/reference/classMesh.html) 检查三角面数和包围盒。接入方可用各网格的 `bytes` 和 `crc32` 核对文件。

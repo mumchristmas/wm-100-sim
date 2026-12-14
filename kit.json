@@ -33,7 +33,8 @@
     "conventions": "docs/coordinates.md",
     "validation": "docs/validation.md",
     "vise_alignment": "docs/vise-alignment.png",
-    "post_license": "fusion/post/LICENSE"
+    "post_license": "fusion/post/LICENSE",
+    "post_interface": "docs/post-processor.md"
   },
   "assets": {
     "machine_step": {

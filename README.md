@@ -32,16 +32,11 @@
 - **NC 输出**　后处理器校验手动换刀和对刀指令。深孔钻削采用固定啄深且无停留时保留 G83，启用递减啄深或孔底停留时展开循环。
 - **外部仿真包**　可随 NC 导出所选首道工序开始前的余料、可用的零件和夹具网格，以及刀具、工序和坐标系清单。默认关闭。
 
-### 接口与依赖
+### 后处理接口与依赖
 
-Fusion 内置的 Autodesk CAM 后处理引擎执行 JavaScript CPS，无需第三方插件。刀库联动依赖 ATC R1 机床定义中的辅助轴及实体绑定。
+Fusion 内置的 Autodesk CAM 后处理引擎执行 JavaScript CPS，无需第三方插件。CPS 通过工序回调生成 NC，通过 Simulation 接口驱动刀库辅助轴。外部仿真程序可读取 STL 网格和 `wm100.simulation/1` 作业清单，按工序关联刀具与起始余料。
 
-| Autodesk CAM 接口 | 用途 |
-| --- | --- |
-| [PostProcessor](https://cam.autodesk.com/posts/reference/classPostProcessor.html) | 处理工序回调和 NC 输出，通过 `expandCyclePoint()` 展开钻孔循环。 |
-| [MachineConfiguration](https://cam.autodesk.com/posts/reference/classMachineConfiguration.html) | 读取机床布局、轴配置和行程，计算 A/C 分度姿态。 |
-| [Simulation](https://cam.autodesk.com/posts/reference/classSimulation.html) | 按轴名设置目标位置，向 Fusion 提交同步运动。 |
-| [Mesh](https://cam.autodesk.com/posts/reference/classMesh.html) | 读取并校验外部仿真包所用的工件坐标系网格。 |
+[机床与属性](docs/post-processor.md#机床与属性) · [CPS 回调](docs/post-processor.md#cps-回调) · [刀库运动](docs/post-processor.md#刀库运动) · [外部仿真包格式](docs/post-processor.md#外部仿真包)
 
 ## 后处理器许可
 
