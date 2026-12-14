@@ -1,0 +1,66 @@
+{
+  "schema_version": "2.0.0",
+  "name": "WM-100 Simulation Kit",
+  "status": "released",
+  "version": "V06 1215",
+  "release_tag": "V06-1215",
+  "compatibility": {
+    "manufacturer": "xHorse",
+    "machine": "WM-100",
+    "family": "V06-ATC",
+    "fusion_model": "WM-100-FusionSim-ATC-V06-1215",
+    "post_uri": "user://XM100-V06-AC-INDEX.cps",
+    "modes": [
+      "3-axis",
+      "3+2"
+    ],
+    "units": "mm",
+    "revision": "ATC R1"
+  },
+  "checks": {
+    "physical_dimensions": "verified",
+    "step_registration": "verified",
+    "local_library_import": "verified",
+    "clean_import": "pending"
+  },
+  "entrypoints": {
+    "agent": "AGENTS.md",
+    "install": "docs/install.md",
+    "machine": "data/kinematics.json",
+    "magazine": "data/magazine.csv",
+    "assembly": "cad/assembly.json",
+    "reference_poses": "data/reference-poses.json",
+    "conventions": "docs/coordinates.md",
+    "validation": "docs/validation.md",
+    "vise_alignment": "docs/vise-alignment.png",
+    "post_license": "fusion/post/LICENSE"
+  },
+  "assets": {
+    "machine_step": {
+      "path": "cad/WM-100-Machine-ATC.step",
+      "sha256": "9bea7dfd7ad63b46fa37247442987b06adbeefa3dd820f5a440c9ea2a8bc8f73"
+    },
+    "table_step": {
+      "path": "cad/WM-100-Rotary-Table.step",
+      "sha256": "4b4282ea408ae5aa1a71939b43128daddb1f40e2f99add26349d7543700c64f0"
+    },
+    "vise_step": {
+      "path": "cad/WM-100-Vise-Base.step",
+      "sha256": "5ddd9494f406a1806bdc010b311ae8c6c152e4bdce8fe713a9a7efb0000ea4fa"
+    },
+    "machine_f3d": {
+      "path": "fusion/machine/WM-100-FusionSim-ATC-V06-1215.f3d",
+      "sha256": "6f20d27d99edcb656ece42a35293bd4a0b8801e2c519141738d3a4d98c9e081b",
+      "post": "post"
+    },
+    "vise_f3d": {
+      "path": "fusion/fixtures/WM-100-Vise-Base.f3d",
+      "sha256": "8144d31ff05d282c58ba5686cea4c809d5f21aeea784f03f79e92811750d3a83",
+      "step": "vise_step"
+    },
+    "post": {
+      "path": "fusion/post/XM100-V06-AC-INDEX.cps",
+      "sha256": "e58926c861821d81ffc7896b14be14eff30a220ca5f593c0f07499614859cdcb"
+    }
+  }
+}

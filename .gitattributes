@@ -1,0 +1,9 @@
+# Preserve exact export bytes and SHA-256 on every platform.
+/cad/*.step -text
+/fusion/machine/*.f3d binary
+/fusion/fixtures/*.f3d binary
+/fusion/post/*.cps -text
+
+*.md text eol=lf
+*.json text eol=lf
+*.csv text eol=lf

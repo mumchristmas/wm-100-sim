@@ -1,0 +1,162 @@
+{
+  "schema_version": "1.2.0",
+  "model": "WM-100-FusionSim-ATC-V06-1215",
+  "state": "verified",
+  "machine": {
+    "asset": "machine_step",
+    "sha256": "9bea7dfd7ad63b46fa37247442987b06adbeefa3dd820f5a440c9ea2a8bc8f73",
+    "length_unit": "mm",
+    "assembly_position": "folded_zero",
+    "step_to_base": [
+      [1, 0, 0, 0],
+      [0, 1, 0, 0],
+      [0, 0, 1, 0],
+      [0, 0, 0, 1]
+    ],
+    "groups": {
+      "base": {
+        "label": "固定机架",
+        "occurrences": [
+          "机架:1+内骨架:1",
+          "机架:1+其他配件:1+其他外观lg灰:1+扫描仪:1",
+          "机架:1+其他配件:1+其他外观lg灰:1",
+          "机架:1+其他配件:1+其他外观mg灰:1+撑脚:1",
+          "机架:1+其他配件:1+其他外观mg灰:1+玻璃门:1",
+          "机架:1+其他配件:1+其他外观mg灰:1+撑脚:2",
+          "机架:1+其他配件:1+其他外观mg灰:1+撑脚:3",
+          "机架:1+其他配件:1+其他外观mg灰:1+撑脚:4",
+          "机架:1+其他配件:1+其他外观mg灰:1+撑脚:5",
+          "机架:1+其他配件:1+其他外观mg灰:1",
+          "机架:1+其他配件:1"
+        ],
+        "solid_count": 26
+      },
+      "X": {
+        "label": "X 轴滑座",
+        "occurrences": [
+          "X轴:1"
+        ],
+        "solid_count": 1
+      },
+      "Z": {
+        "label": "Z 轴滑座与主轴",
+        "occurrences": [
+          "Z轴:1",
+          "工具头:1+喷嘴:1",
+          "工具头:1"
+        ],
+        "solid_count": 5
+      },
+      "Y": {
+        "label": "Y 轴滑台",
+        "occurrences": [
+          "Y轴:1"
+        ],
+        "solid_count": 1
+      },
+      "A": {
+        "label": "摇篮",
+        "occurrences": [
+          "A轴-摇篮:1"
+        ],
+        "solid_count": 2
+      },
+      "C": {
+        "label": "旋转工作台",
+        "occurrences": [
+          "C轴-工作台:1+校准球规:1",
+          "C轴-工作台:1+内六角头螺钉 ISO 4762 - M5 x 25 钢 4.6 平的:1",
+          "C轴-工作台:1+内六角头螺钉 ISO 4762 - M5 x 25 钢 4.6 平的 (3):1",
+          "C轴-工作台:1+内六角头螺钉 ISO 4762 - M5 x 25 钢 4.6 平的 (2):1",
+          "C轴-工作台:1+内六角头螺钉 ISO 4762 - M5 x 25 钢 4.6 平的 (1):1",
+          "C轴-工作台:1"
+        ],
+        "solid_count": 6
+      },
+      "U": {
+        "label": "刀库平推",
+        "occurrences": [
+          "U/V折叠刀库:1+U轴-刀库平推:1"
+        ],
+        "fusion_component_hint": "U轴-刀库平推:1",
+        "solid_count": 1
+      },
+      "V": {
+        "label": "刀库下摆",
+        "occurrences": [
+          "U/V折叠刀库:1+V轴-刀库下摆:1"
+        ],
+        "fusion_component_hint": "V轴-刀库下摆:1",
+        "solid_count": 1
+      },
+      "MagLid": {
+        "label": "透明翻盖",
+        "occurrences": [
+          "U/V折叠刀库:1+透明翻盖:1"
+        ],
+        "fusion_component_hint": "透明翻盖:1",
+        "solid_count": 1
+      },
+      "MagA": {
+        "label": "下盖",
+        "occurrences": [
+          "U/V折叠刀库:1+连杆A-下盖:1"
+        ],
+        "fusion_component_hint": "连杆A-下盖:1",
+        "solid_count": 3
+      },
+      "MagB": {
+        "label": "上臂",
+        "occurrences": [
+          "U/V折叠刀库:1+连杆B-上臂:1"
+        ],
+        "fusion_component_hint": "连杆B-上臂:1",
+        "solid_count": 3
+      },
+      "MagC": {
+        "label": "下臂",
+        "occurrences": [
+          "U/V折叠刀库:1+连杆C-下臂:1"
+        ],
+        "fusion_component_hint": "连杆C-下臂:1",
+        "solid_count": 2
+      },
+      "MagD": {
+        "label": "短杆",
+        "occurrences": [
+          "U/V折叠刀库:1+连杆D-短杆:1"
+        ],
+        "fusion_component_hint": "连杆D-短杆:1",
+        "solid_count": 2
+      }
+    },
+    "ignored_occurrences": [
+      "U/V折叠刀库:1",
+      "机架:1"
+    ]
+  },
+  "fixtures": [
+    {
+      "asset": "vise_step",
+      "sha256": "5ddd9494f406a1806bdc010b311ae8c6c152e4bdce8fe713a9a7efb0000ea4fa",
+      "length_unit": "mm",
+      "fixture_to_table": [
+        [1, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 1, 21],
+        [0, 0, 0, 1]
+      ],
+      "occurrences": ["轨道:1", "滑块:1", "滑块:2"],
+      "root_solid_count": 1,
+      "solid_count": 5,
+      "alignment": {
+        "bottom_center_mm": [0, 0, -21],
+        "ring_diameters_mm": [6, 12],
+        "mounting_hole_centers_mm": [
+          [-22.5, -60, -21], [-22.5, 60, -21],
+          [22.5, -60, -21], [22.5, 60, -21]
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,348 @@
+{
+  "schema_version": "3.0.0",
+  "model": "WM-100-FusionSim-ATC-V06-1215",
+  "source": "fusion_model",
+  "physical_dimensions": "verified",
+  "coordinates": {
+    "root": "base",
+    "handedness": "right",
+    "length": "mm",
+    "angle": "deg",
+    "vectors": "column",
+    "axes_at": "assembly_zero_in_base",
+    "positive": "moving_component",
+    "zero": "all_axis_values_zero_magazine_folded"
+  },
+  "axes": {
+    "X": {
+      "parent": "base",
+      "kind": "linear",
+      "unit": "mm",
+      "direction": [1, 0, 0],
+      "point_mm": null,
+      "limits": [-147, 9],
+      "zero_offset": 0,
+      "offset_mm": null,
+      "fusion_id": "X"
+    },
+    "Y": {
+      "parent": "base",
+      "kind": "linear",
+      "unit": "mm",
+      "direction": [0, -1, 0],
+      "point_mm": null,
+      "limits": [-191, 9],
+      "zero_offset": 0,
+      "offset_mm": null,
+      "fusion_id": "Z"
+    },
+    "Z": {
+      "parent": "X",
+      "kind": "linear",
+      "unit": "mm",
+      "direction": [0, 0, 1],
+      "point_mm": null,
+      "limits": [-116, 9],
+      "zero_offset": 0,
+      "offset_mm": null,
+      "fusion_id": "Y"
+    },
+    "A": {
+      "parent": "Y",
+      "kind": "rotary",
+      "unit": "deg",
+      "direction": [-1, 0, 0],
+      "point_mm": [80.659958128, -104.365, -138.709],
+      "limits": [-30, 110],
+      "zero_offset": 0,
+      "offset_mm": [0, 0, 0],
+      "fusion_id": "rotary_0"
+    },
+    "C": {
+      "parent": "A",
+      "kind": "rotary",
+      "unit": "deg",
+      "direction": [0, 0, -1],
+      "point_mm": [-67.340041872, -104.365, -194.209],
+      "limits": null,
+      "zero_offset": 0,
+      "offset_mm": [0, 0, 0],
+      "fusion_id": "rotary_1"
+    },
+    "U": {
+      "parent": "base",
+      "kind": "linear",
+      "unit": "mm",
+      "direction": [0, 0, 1],
+      "point_mm": null,
+      "limits": [-144, 0],
+      "zero_offset": null,
+      "offset_mm": null,
+      "fusion_id": "atc_U"
+    },
+    "V": {
+      "parent": "U",
+      "kind": "linear",
+      "unit": "mm",
+      "direction": [0, 0, 1],
+      "point_mm": null,
+      "limits": [-85, 0],
+      "zero_offset": null,
+      "offset_mm": null,
+      "fusion_id": "atc_V"
+    },
+    "MagLid": {
+      "parent": "base",
+      "kind": "rotary",
+      "unit": "deg",
+      "direction": [-1, 0, 0],
+      "point_mm": [-196.9201, 176.0, 41.791],
+      "limits": [-65, 0],
+      "zero_offset": null,
+      "offset_mm": [0, 0, 0],
+      "fusion_id": "atc_MagLid"
+    },
+    "MagB": {
+      "parent": "U",
+      "kind": "rotary",
+      "unit": "deg",
+      "direction": [1, 0, 0],
+      "point_mm": [-181.9201, 143.4522844276, 152.5402121379],
+      "limits": [-36, 0],
+      "zero_offset": null,
+      "offset_mm": [0, 0, 0],
+      "fusion_id": "atc_MagB"
+    },
+    "MagC": {
+      "parent": "V",
+      "kind": "rotary",
+      "unit": "deg",
+      "direction": [1, 0, 0],
+      "point_mm": [-181.9201, 146.7300845957, 290.3366799352],
+      "limits": [-38, 0],
+      "zero_offset": null,
+      "offset_mm": [0, 0, 0],
+      "fusion_id": "atc_MagC"
+    },
+    "MagA": {
+      "parent": "MagB",
+      "kind": "rotary",
+      "unit": "deg",
+      "direction": [1, 0, 0],
+      "point_mm": [-181.9201, 114.3843114462, 21.2188393658],
+      "limits": [0, 110],
+      "zero_offset": null,
+      "offset_mm": [0, 0, 0],
+      "fusion_id": "atc_MagA"
+    },
+    "MagD": {
+      "parent": "MagB",
+      "kind": "rotary",
+      "unit": "deg",
+      "direction": [1, 0, 0],
+      "point_mm": [-181.9201, 139.2180664713, 91.9880742872],
+      "limits": [0, 99],
+      "zero_offset": null,
+      "offset_mm": [0, 0, 0],
+      "fusion_id": "atc_MagD"
+    }
+  },
+  "mounts": {
+    "head": {
+      "parent": "Z",
+      "origin_mm": [0, 0, 0],
+      "x_direction": [0, 1, 0],
+      "z_direction": [0, 0, 1]
+    },
+    "table": {
+      "parent": "C",
+      "origin_mm": [-67.340041872, -104.365, -173.209],
+      "x_direction": [0, -1, 0],
+      "z_direction": [0, 0, 1]
+    }
+  },
+  "datums": {
+    "axis_intersection_at_zero_mm": [-67.340041872, -104.365, -138.709],
+    "intersection_to_table_at_zero_mm": [0, 0, -34.5],
+    "controller_home": null,
+    "work_offset_mm": null,
+    "fixture_to_table": null
+  },
+  "model_speed_limits": {
+    "max_normal_mm_per_min": 6000,
+    "axes": {
+      "X": {
+        "unit": "mm/min",
+        "max_normal": 9000,
+        "max_rapid": 6000
+      },
+      "Y": {
+        "unit": "mm/min",
+        "max_normal": 9000,
+        "max_rapid": 6000
+      },
+      "Z": {
+        "unit": "mm/min",
+        "max_normal": 9000,
+        "max_rapid": 6000
+      },
+      "A": {
+        "unit": "deg/min",
+        "max_normal": 9000,
+        "max_rapid": 6000
+      },
+      "C": {
+        "unit": "deg/min",
+        "max_normal": 15000,
+        "max_rapid": 9000
+      }
+    }
+  },
+  "magazine": {
+    "file": "magazine.csv",
+    "parameter": "step",
+    "start": 0,
+    "end": 80,
+    "interpolation": "linear",
+    "keyframes": 102,
+    "columns": [
+      "U",
+      "V",
+      "MagLid",
+      "MagB",
+      "MagC",
+      "MagA",
+      "MagD"
+    ],
+    "time_s": null,
+    "closure_pins": [
+      {
+        "components": [
+          "MagA",
+          "MagC"
+        ],
+        "point_mm": [-181.92010000000002, 98.656153569, 79.1206964154]
+      },
+      {
+        "components": [
+          "MagD",
+          "MagC"
+        ],
+        "point_mm": [-181.92010000000002, 115.3452655308, 152.4454094522]
+      }
+    ],
+    "drivers": {
+      "U": [
+        [0.0, 0.0],
+        [40.0, -144.0]
+      ],
+      "V": [
+        [0.0, 0.0],
+        [40.0, 0.0],
+        [79.0, -85.0],
+        [80.0, -85.0]
+      ],
+      "MagLid": [
+        [0.0, 0.0],
+        [3.0, -10.0],
+        [3.0014853477478027, -20.0],
+        [10.0, -30.0],
+        [19.99951171875, -55.0],
+        [20.0, -55.0],
+        [20.00022315979004, -57.0],
+        [30.0, -57.0],
+        [40.0, -56.99999864101],
+        [50.0, -50.0],
+        [50.00002670288086, -50.0],
+        [60.0, -45.0],
+        [80.0, -38.0]
+      ]
+    },
+    "csv_sha256": "5e758f02a0fd042ba5f7232d5b635cc12bdfbed122073dd5eac99b32a5c8f257"
+  },
+  "collision_checks": {
+    "head": [
+      "A",
+      "table",
+      "stock",
+      "fixture"
+    ],
+    "tool": [
+      "A",
+      "table",
+      "stock",
+      "fixture"
+    ],
+    "A": [
+      "stock",
+      "fixture"
+    ],
+    "U": [
+      "Z",
+      "table",
+      "fixture",
+      "head",
+      "tool"
+    ],
+    "V": [
+      "Z",
+      "table",
+      "fixture",
+      "head",
+      "tool"
+    ],
+    "MagC": [
+      "Z",
+      "table",
+      "fixture",
+      "head",
+      "tool"
+    ],
+    "MagB": [
+      "Z",
+      "table",
+      "fixture",
+      "head",
+      "tool"
+    ],
+    "MagA": [
+      "Z",
+      "table",
+      "stock",
+      "fixture",
+      "head",
+      "tool"
+    ],
+    "MagD": [
+      "Z",
+      "table",
+      "fixture",
+      "head",
+      "tool"
+    ],
+    "MagLid": [
+      "Z",
+      "table",
+      "stock",
+      "fixture",
+      "head",
+      "tool"
+    ],
+    "stock": [
+      "base"
+    ],
+    "fixture": [
+      "base"
+    ]
+  },
+  "fusion": {
+    "post_axis_directions": {
+      "X": [1, 0, 0],
+      "Y": [0, 1, 0],
+      "Z": [0, 0, 1],
+      "A": [1, 0, 0],
+      "C": [0, 0, 1]
+    },
+    "post_sha256": "e58926c861821d81ffc7896b14be14eff30a220ca5f593c0f07499614859cdcb"
+  }
+}
