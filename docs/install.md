@@ -1,8 +1,16 @@
 # Fusion 安装与对位
 
-查看或编辑机床结构时，直接打开[机床 F3D](../fusion/machine/WM-100-FusionSim-ATC-V06-1215.f3d)。需要运行机床仿真时，将同一份文件导入机床库。机床定义已经包含在文件中。
+查看或编辑机床结构时，直接打开[机床 F3D](../fusion/machine/WM-100-FusionSim-ATC-V06.1-1216.f3d)。需要运行机床仿真时，将同一份文件导入机床库。机床定义已经包含在文件中。
 
 修改结构后如需分享带配置的机床，请先在机床设计器中核对轴与零部件的关联，再从[机床库导出](https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/Machine-Simulation-Export.html)。从设计工作区导出的普通 F3D 可能缺少机床定义。
+
+## 从 V06-1215 升级
+
+1. 从机床库导入新版机床 F3D。保存模型时选用独立名称，方便区分新旧模型。
+2. 在现有加工设置中重新选择本地机床。核对说明中同时出现 `V06.1-1216` 和 `ATC R1`。为兼容原版 CPS，两版机床的内部型号均为 `WM-100-FusionSim-ATC-V06-1215`。
+3. 重新启动机床仿真，选两道使用不同刀号的工序。暂停在还刀或取刀处，检查摆臂与翻盖是否展开，换刀后是否收回。
+
+本次更新只替换机床文件。已安装本套件原版 CPS 的用户无需重复导入后处理器。原有夹具和 STEP 文件可继续使用。
 
 ## 仿真安装
 
@@ -10,11 +18,11 @@
 
 | 文件 | 导入方式 |
 | --- | --- |
-| [`fusion/machine/WM-100-FusionSim-ATC-V06-1215.f3d`](../fusion/machine/WM-100-FusionSim-ATC-V06-1215.f3d) | 在 **制造 → 管理 → 机床库 → 我的机床 → 本地** 导入，按提示选择用于保存机床模型的 Fusion 项目。 |
+| [`fusion/machine/WM-100-FusionSim-ATC-V06.1-1216.f3d`](../fusion/machine/WM-100-FusionSim-ATC-V06.1-1216.f3d) | 在 **制造 → 管理 → 机床库 → 我的机床 → 本地** 导入，按提示选择用于保存机床模型的 Fusion 项目。 |
 | [`fusion/post/XM100-V06-AC-INDEX.cps`](../fusion/post/XM100-V06-AC-INDEX.cps) | 在 **制造 → 管理 → 后处理器库 → 本地** 导入，保留文件名。机床通过 `user://XM100-V06-AC-INDEX.cps` 查找后处理器。 |
 | [`fusion/fixtures/WM-100-Vise-Base.f3d`](../fusion/fixtures/WM-100-Vise-Base.f3d) | 作为普通 Fusion 设计上传到项目，按需插入加工装配。 |
 
-在加工设置中选择 `WM-100-FusionSim-ATC-V06-1215`，确认机床说明含 `ATC R1`，模型与本地 CPS 均已关联。旧设置可能保留先前的机床定义，必要时重新选择机床。
+在加工设置中选择 `WM-100-FusionSim-ATC-V06-1215`，确认机床说明含 `V06.1-1216` 和 `ATC R1`，模型与本地 CPS 均已关联。
 
 工作台局部 +X 指向机架 −Y。按实际装夹定义工件坐标系（WCS），使用毫米制并启用倾斜工作平面（G68.2）。本版支持三轴和 3+2 分度加工，不支持同时五轴切削。
 

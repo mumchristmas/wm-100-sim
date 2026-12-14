@@ -1,7 +1,7 @@
-# WM-100 · V06-ATC 1215 R1
+# WM-100 · V06.1-1216 · ATC R1
 
 从 [kit.json](kit.json) 读取配套文件及 SHA-256。路径相对仓库根目录。按轴名匹配运动部件，Fusion 的 Y、Z 内部 ID 与显示名交叉。
 
-- 保留机床型号、`ATC R1` 标记、CPS 文件名和工作台附着方向。机床 F3D 内含定义，虎钳 F3D 是普通设计。
+- 发布版本见 `kit.json`。保留 CPS 识别的内部型号 `WM-100-FusionSim-ATC-V06-1215`、`ATC R1` 标记、CPS 文件名和工作台附着方向。机床 F3D 内含定义，虎钳 F3D 是普通设计。
 - 依照[坐标说明](docs/coordinates.md)和[装配映射](cad/assembly.json)计算姿态。区分工作台安装系与机架系，保留 STEP 根组件几何。
 - 修改运动学后核对[参考姿态](data/reference-poses.json)。修改 CPS 后分别核对常规 NC 和机床仿真。验证范围见[验证记录](docs/validation.md)。

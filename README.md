@@ -4,7 +4,9 @@
 
 当前版本提供 STEP 模型、JSON 装配与运动学数据、CSV 刀库轨迹。Autodesk Fusion 是首个完成适配的平台，支持毫米制三轴和 A/C 分度加工（3+2）。其他平台可基于通用数据开发机床仿真与后处理适配。
 
-[**V06 1215 · 下载完整套件**](https://github.com/mumchristmas/wm-100-sim/releases/download/V06-1215/WM-100-V06-1215.zip) · 机床配置 V06-ATC R1 · [安装与对位](docs/install.md) · [验证范围](docs/validation.md) · [文件清单](kit.json)
+[**V06.1-1216 · 下载完整套件**](https://github.com/mumchristmas/wm-100-sim/releases/download/V06.1-1216/WM-100-V06.1-1216.zip) · 机床配置 V06-ATC R1 · [安装与对位](docs/install.md) · [验证范围](docs/validation.md) · [文件清单](kit.json)
+
+**从 V06-1215 升级**　此版修复导入后换刀时刀库保持收拢的显示问题。只需[重新导入机床 F3D 并在设置中重选机床](docs/install.md#从-v06-1215-升级)，原有配套 CPS 可继续使用。
 
 ## CAD 与独立仿真
 
@@ -16,7 +18,7 @@
 
 ## Autodesk Fusion 适配
 
-[机床 F3D](fusion/machine/WM-100-FusionSim-ATC-V06-1215.f3d) 由 Fusion 机床库导出，包含可编辑的机床模型、运动轴和碰撞设置。
+[机床 F3D](fusion/machine/WM-100-FusionSim-ATC-V06.1-1216.f3d) 由 Fusion 机床库导出，包含可编辑的机床模型、运动轴和碰撞设置。
 
 | 用途 | 操作 |
 | --- | --- |
@@ -32,7 +34,7 @@
 
 ### 接口与依赖
 
-Fusion 内置的 Autodesk CAM 后处理引擎执行 JavaScript CPS，无需第三方插件。刀库联动依赖 1215 R1 模型中的辅助轴及实体绑定。
+Fusion 内置的 Autodesk CAM 后处理引擎执行 JavaScript CPS，无需第三方插件。刀库联动依赖 ATC R1 机床定义中的辅助轴及实体绑定。
 
 | Autodesk CAM 接口 | 用途 |
 | --- | --- |

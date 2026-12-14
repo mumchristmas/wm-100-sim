@@ -2,8 +2,8 @@
   "schema_version": "2.0.0",
   "name": "WM-100 Simulation Kit",
   "status": "released",
-  "version": "V06 1215",
-  "release_tag": "V06-1215",
+  "version": "V06.1-1216",
+  "release_tag": "V06.1-1216",
   "compatibility": {
     "manufacturer": "xHorse",
     "machine": "WM-100",
@@ -49,8 +49,8 @@
       "sha256": "5ddd9494f406a1806bdc010b311ae8c6c152e4bdce8fe713a9a7efb0000ea4fa"
     },
     "machine_f3d": {
-      "path": "fusion/machine/WM-100-FusionSim-ATC-V06-1215.f3d",
-      "sha256": "6f20d27d99edcb656ece42a35293bd4a0b8801e2c519141738d3a4d98c9e081b",
+      "path": "fusion/machine/WM-100-FusionSim-ATC-V06.1-1216.f3d",
+      "sha256": "440d0727595755652659911a3caf6c71bf8d6f7d18bf5e4c0a181f1072234a7e",
       "post": "post"
     },
     "vise_f3d": {
