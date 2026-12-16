@@ -1,14 +1,14 @@
 // WM-100 V06-ATC. Axis angles are in radians in the simulation interface.
 // Does not correct TCP linking sweeps; validate the complete CAM program and actual tool/fixture separately.
  
-description = "WM-100 · V06-ATC · A/C 分度";
+description = "WM-100 · V06.2-1216 · ATC · A/C 分度";
 vendor = "Autodesk";
 vendorUrl = "http://www.autodesk.com";
 legal = "Copyright (C) 2012-2025 by Autodesk, Inc.";
 certificationLevel = 2;
 minimumRevision = 45917;
 
-longDescription = "毫米制三轴与 3+2 分度。刀库和对刀回放仅在机床仿真中启用。外部仿真包默认关闭。";
+longDescription = "毫米制三轴与 3+2 分度。常规 NC 在每次 M06 后输出同刀号 M654。刀库和对刀回放仅在机床仿真中启用。外部仿真包默认关闭。";
 
 extension = "nc";
 setCodePage("utf-8"); // 将 ascii 改为 utf-8 以支持中文字符输出
@@ -1032,7 +1032,12 @@ function onCommand(command) {
       }
       wm100PendingToolMeasurements = 0;
     } else {
-      writeToolBlock("T" + toolFormat.format(tool.number), mFormat.format(6));
+      var toolWord = "T" + toolFormat.format(tool.number);
+      writeToolBlock(toolWord, mFormat.format(6));
+      // WM-100 measures length separately. A simulation that skipped replay also enters this branch.
+      if (!getSimulationStreamPath()) {
+        writeBlock(mFormat.format(654), toolWord);
+      }
     }
     writeWM100ToolActionPark();
     

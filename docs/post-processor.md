@@ -14,7 +14,7 @@
 
 ### 机床与属性
 
-按[安装说明](install.md)绑定本地后处理器 `user://XM100-V06-AC-INDEX.cps`。V06.1-1216 沿用内部型号 `WM-100-FusionSim-ATC-V06-1215`。该型号在仿真启动时检查机床说明中的 `ATC R1` 标记。
+按[安装说明](install.md)绑定本地后处理器 `user://XM100-V06-AC-INDEX.cps`。V06.2-1216 的 CPS 配套 V06.1-1216 机床模型，沿用内部型号 `WM-100-FusionSim-ATC-V06-1215`。该型号在仿真启动时检查机床说明中的 `ATC R1` 标记。
 
 | 后处理器属性 | 类型与默认值 | 作用 |
 | --- | --- | --- |
@@ -28,8 +28,11 @@
 | 初始化 | `onOpen()` 通过 [MachineConfiguration](https://cam.autodesk.com/posts/reference/classMachineConfiguration.html) 核对 A/C 转台布局。非毫米制、未启用标准 G68.2 倾斜工作平面或存在同时多轴切削时停止输出。 |
 | 工序与运动 | `onSection()` 读取当前工序、刀具和工作平面。`onRapid()`、`onLinear()`、`onCircular()` 分别处理快移、直线和圆弧。 |
 | 钻孔 | `onCyclePoint(x, y, z)` 处理孔位。适用固定循环时，等啄深且无停留的深孔使用 G83。递减啄深或孔底停留触发 [expandCyclePoint()](https://cam.autodesk.com/posts/reference/classPostProcessor.html)，逐孔展开。 |
+| 自动换刀 | 常规 NC 中，`onCommand(COMMAND_LOAD_TOOL)` 连续输出 `Tn M06` 和 `M654 Tn`。首刀和同刀强制换刀同样处理。仅预选刀号、同刀连续加工或应用 `G43 H` 都不会额外触发测量。 |
 | 手动 NC | `onPassThrough(text)` 保留括号注释中的逗号，拒绝直接透传 M6/M06。手动 M654 须独立成段，指定刀号时须与计划刀号一致。 |
 | 结束 | `onClose()` 完成程序收尾。启用导出时，`registerTerminationHandler()` 注册的处理函数核对最终 NC 与各网格，最后写入清单。 |
+
+常规 NC 保留合法的手写 `M654`，不会用它抵消换刀后的自动对刀。手写指令如位于首刀之前，将先于首刀换刀执行。Fusion 的“测量刀具”回调仅用于仿真回放。跳过回放的仿真也不会插入常规 NC 的自动测量指令。
 
 ### 刀库运动
 
