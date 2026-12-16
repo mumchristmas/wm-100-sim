@@ -1,7 +1,7 @@
 // WM-100 V06-ATC. Axis angles are in radians in the simulation interface.
 // Does not correct TCP linking sweeps; validate the complete CAM program and actual tool/fixture separately.
  
-description = "WM-100 · V06.2-1216 · ATC · A/C 分度";
+description = "WM-100 · V06.2.1-1216 · ATC · A/C 分度";
 vendor = "Autodesk";
 vendorUrl = "http://www.autodesk.com";
 legal = "Copyright (C) 2012-2025 by Autodesk, Inc.";
@@ -342,7 +342,7 @@ var wm100ProgramStarted = false;
 var wm100PendingStartActions = [];
 var wm100SectionActive = false;
 var wm100LastScheduledTool;
-var wm100PendingToolMeasurements = 0;
+var wm100PendingToolMeasurements = [];
 
 // Fusion reads geometry requests before applying the NC Program property values.
 // Only retain files on explicit opt-in, outside machine simulation. Do not
@@ -1023,22 +1023,13 @@ function onCommand(command) {
     var formatNum = tool.number < 10 ? "0" + tool.number : tool.number;
     var tNoStr = "T" + formatNum;
 
-    // Fusion machine simulation can include the measured WM-100 tool sequence.
-    if (wm100ReplayEnabled) {
-      writeWM100ToolReplay(tool.number);
-      // The first scheduled tool's replay satisfies one measurement queued at startup.
-      for (var i = 1; i < wm100PendingToolMeasurements; ++i) {
-        writeWM100ToolReplay(tool.number);
-      }
-      wm100PendingToolMeasurements = 0;
-    } else {
-      var toolWord = "T" + toolFormat.format(tool.number);
-      writeToolBlock(toolWord, mFormat.format(6));
-      // WM-100 measures length separately. A simulation that skipped replay also enters this branch.
-      if (!getSimulationStreamPath()) {
-        writeBlock(mFormat.format(654), toolWord);
-      }
+    // The first startup request is satisfied by the mandatory measurement after M06.
+    // Further explicit requests remain separate on both outputs.
+    writeWM100MeasuredTool(tool.number, true, wm100PendingToolMeasurements[0]);
+    for (var i = 1; i < wm100PendingToolMeasurements.length; ++i) {
+      writeWM100MeasuredTool(tool.number, false, wm100PendingToolMeasurements[i]);
     }
+    wm100PendingToolMeasurements = [];
     writeWM100ToolActionPark();
     
     // 3. 输出排版后的注释
@@ -1082,9 +1073,7 @@ function onCommand(command) {
   case COMMAND_BREAK_CONTROL:
     return;
   case COMMAND_TOOL_MEASURE:
-    if (wm100ReplayEnabled) {
-      requestWM100ToolMeasurement();
-    }
+    requestWM100ToolMeasurement();
     return;
   case COMMAND_PROBE_ON:
     return;
@@ -1113,7 +1102,7 @@ function onSectionEnd() {
     }
   }
   forceAny();
-  wm100LastScheduledTool = tool.number;
+  wm100LastScheduledTool = tool.manualToolChange ? null : tool.number;
   wm100SectionActive = false;
 }
 
@@ -1202,7 +1191,7 @@ function onReturnFromSafeRetractPosition(_x, _y, _z) {
 
 function onClose() {
   startWM100Program();
-  validate(wm100PendingToolMeasurements == 0, "WM-100 tool measurement replay has no scheduled tool to measure.");
+  validate(wm100PendingToolMeasurements.length == 0, "V06-PROBE 缺少首刀自动换刀，无法安排对刀。");
   optionalSection = false;
   writeln("");
   
@@ -1673,9 +1662,7 @@ function checkWM100PassThrough(line) {
   var match = /^(?:N\s*\d+\s*)?(?:T\s*(\d+)\s*)?M\s*\+?0*654(?:\.0*)?(?:\s*T\s*(\d+))?$/.exec(words);
   validate(match && !(match[1] && match[2]),
     "V06-MANUAL 请将 M654 单独放在一行，最多指定一个刀号。");
-  validate(!wm100SectionActive && getNumberOfSections() > 0,
-    "V06-MANUAL 请将 M654 放在有已知刀具的工序之间。");
-  var scheduled = wm100LastScheduledTool === undefined ? getSection(0).getTool().number : wm100LastScheduledTool;
+  var scheduled = getWM100MeasurementTool();
   var requested = match[1] || match[2];
   validate(requested === undefined || Number(requested) == scheduled,
     "V06-MANUAL M654 指定了 T" + requested + "，当前计划刀具为 T" + scheduled + "。");
@@ -1686,8 +1673,10 @@ function onPassThrough(text) {
   // Check the entire entry before emitting its first block.
   var blocks = splitWM100PassThrough(text).map(checkWM100PassThrough);
   for (var i = 0; i < blocks.length; ++i) {
-    if (wm100ReplayEnabled && blocks[i].measure !== undefined) {
-      requestWM100ToolMeasurement(blocks[i].measure);
+    if (blocks[i].measure !== undefined) {
+      // Keep comments, including commas. The post owns the line number and explicit T word.
+      var comments = blocks[i].line.match(/\([^()]*\)|;.*/g);
+      requestWM100ToolMeasurement(blocks[i].measure, comments ? comments.join(" ") : "");
     } else {
       writeBlock(blocks[i].line);
     }
@@ -2173,8 +2162,8 @@ function getWM100ProbeReplayPositions(gaugeLength, referenceGaugeLength) {
   return {approach:delta, coarse:-4.933 + delta, backoff:-2.393 + delta, fine:-4.448833 + delta};
 }
 
-function skipWM100ToolReplay(reason) {
-  warning("WM-100 tool replay skipped. " + reason + " Using standard machine simulation.");
+function rejectWM100ToolReplay(reason) {
+  error("V06-PROBE 无法完整回放换刀与对刀，已中止机床仿真。 " + reason);
   return false;
 }
 
@@ -2183,12 +2172,12 @@ function prepareWM100ToolReplay() {
     return false;
   }
   if (getProperty("safeStartAllOperations", false)) {
-    return skipWM100ToolReplay("A fixed tool change sequence is required.");
+    return rejectWM100ToolReplay("A fixed tool change sequence is required.");
   }
 
   var reference = getProperty("wm100ProbeReferenceGaugeMm");
   if (!isFinite(reference) || reference <= 0) {
-    return skipWM100ToolReplay("Set a positive WM-100 probe reference gauge length.");
+    return rejectWM100ToolReplay("Set a positive WM-100 probe reference gauge length.");
   }
   var z = machineConfiguration.getAxisZ().getRange();
   var x = machineConfiguration.getAxisX().getRange();
@@ -2201,7 +2190,7 @@ function prepareWM100ToolReplay() {
     !a.isNonRange() && a.isWithin(toRad(wm100ReplaySetterA)) && a.isWithin(0) &&
     (c.isNonRange() || c.isWithin(0));
   if (!replayTravelOk) {
-    return skipWM100ToolReplay("The replay home, park, or setter position is outside the configured travel.");
+    return rejectWM100ToolReplay("The replay home, park, or setter position is outside the configured travel.");
   }
 
   var probes = {};
@@ -2211,29 +2200,29 @@ function prepareWM100ToolReplay() {
     var number = sectionTool.number;
     var label = "T" + number;
     if (section.isOptional()) {
-      return skipWM100ToolReplay("The program contains an optional operation.");
+      return rejectWM100ToolReplay("The program contains an optional operation.");
     }
     if (sectionTool.manualToolChange || Math.floor(number) != number || number < 1 || number > wm100ReplayPocketX.length) {
-      return skipWM100ToolReplay("An automatic magazine pocket is required for " + label + ".");
+      return rejectWM100ToolReplay("An automatic magazine pocket is required for " + label + ".");
     }
     if (!x.isWithin(wm100ReplayPocketX[number - 1])) {
-      return skipWM100ToolReplay("The magazine pocket for " + label + " is outside X travel.");
+      return rejectWM100ToolReplay("The magazine pocket for " + label + " is outside X travel.");
     }
     // The post kernel can return the exposed cutter length alone when the holder is missing.
     if (!(sectionTool.getHolderLength() > 0)) {
-      return skipWM100ToolReplay("Define the Fusion holder for " + label + ".");
+      return rejectWM100ToolReplay("Define the Fusion holder for " + label + ".");
     }
     var gauge = sectionTool.getAssemblyGaugeLength();
     if (!isFinite(gauge) || gauge <= 0) {
-      return skipWM100ToolReplay("Missing Fusion assembly gauge length for " + label + ".");
+      return rejectWM100ToolReplay("Missing Fusion assembly gauge length for " + label + ".");
     }
     var positions = getWM100ProbeReplayPositions(gauge, reference);
     if (!(z.isWithin(positions.coarse) && z.isWithin(positions.fine) && z.isWithin(positions.backoff) &&
       z.isWithin(positions.approach) && positions.approach < wm100ReplayPark)) {
-      return skipWM100ToolReplay("Probe replay for " + label + " exceeds Z travel or has no descent from the replay park.");
+      return rejectWM100ToolReplay("Probe replay for " + label + " exceeds Z travel or has no descent from the replay park.");
     }
     if (probes[number] && Math.abs(probes[number].gauge - gauge) >= 0.000001) {
-      return skipWM100ToolReplay("Conflicting assembly gauge lengths for " + label + ".");
+      return rejectWM100ToolReplay("Conflicting assembly gauge lengths for " + label + ".");
     }
     positions.gauge = gauge;
     probes[number] = positions;
@@ -2278,28 +2267,60 @@ function writeWM100ToolActionPark() {
   machineSimulation({z:8, coordinates:MACHINE, feed:0});
 }
 
-function requestWM100ToolMeasurement(requestedNumber) {
-  validate(!wm100SectionActive, "Place WM-100 tool measurement replay between machining operations.");
-
-  var beforeFirstTool = wm100ReplayTool === undefined;
-  var number = wm100ReplayTool;
-  if (beforeFirstTool) {
-    validate(getNumberOfSections() > 0, "WM-100 tool measurement replay requires a scheduled tool.");
-    number = getSection(0).getTool().number;
+// A measurement has a single scheduling point. Only its representation depends on the output.
+// Never add a probe move to simulation without a corresponding M654 in the machine program.
+function writeWM100MeasuredTool(number, loadTool, comments) {
+  validate(number >= 1 && number <= wm100ReplayPocketX.length && Math.floor(number) == number,
+    "V06-PROBE 无法安排 T" + number + " 的自动对刀，请检查刀位。");
+  if (getSimulationStreamPath()) {
+    validate(wm100ReplayEnabled && wm100ReplayProbe[number] && (loadTool || wm100ReplayTool == number),
+      "V06-PROBE 无法确认 T" + number + " 的仿真对刀状态。");
+    writeWM100ToolReplay(number);
+  } else {
+    var toolWord = "T" + toolFormat.format(number);
+    if (loadTool) {
+      writeToolBlock(toolWord, mFormat.format(6));
+    }
+    writeBlock(mFormat.format(654), toolWord, comments || "");
   }
+}
+
+function getWM100MeasurementTool() {
+  validate(!wm100SectionActive && getNumberOfSections() > 0,
+    "V06-MANUAL 请在有已知刀具的工序之间安排对刀。");
+  if (wm100LastScheduledTool === undefined) {
+    var first = getSection(0).getTool();
+    validate(!first.manualToolChange, "V06-PROBE 手动装刀无法匹配首刀自动对刀。");
+    return first.number;
+  }
+  validate(wm100LastScheduledTool !== null && !optionalSection,
+    "V06-PROBE 无法确认手动装刀或可选工序后的在用刀具。");
+  return wm100LastScheduledTool;
+}
+
+function requestWM100ToolMeasurement(requestedNumber, comments) {
+  var number = getWM100MeasurementTool();
   validate(requestedNumber === undefined || requestedNumber == number,
-    "WM-100 M654 requests T" + requestedNumber + " but the replay tool is T" + number + ".");
-  if (beforeFirstTool) {
-    ++wm100PendingToolMeasurements;
+    "V06-PROBE M654 指定了 T" + requestedNumber + "，当前计划刀具为 T" + number + "。");
+  if (wm100LastScheduledTool === undefined) {
+    wm100PendingToolMeasurements.push(comments || "");
     return;
   }
 
+  // Leave the cutting state just as for a tool call. Replay models its own withdrawal.
+  validate(getProperty("safePositionMethod") != "clearanceHeight",
+    "V06-PROBE 独立对刀需要机床坐标退刀。");
   onCommand(COMMAND_COOLANT_OFF);
   onCommand(COMMAND_STOP_SPINDLE);
   cancelWorkPlane(true);
-  writeWM100ToolReplay(number);
+  if (!wm100ReplayEnabled) {
+    writeRetract(Z);
+  }
+  writeWM100MeasuredTool(number, false, comments);
   writeWM100ToolActionPark();
   forceSpindleSpeed = true;
+  forceWorkPlane();
+  forceAny();
 }
 
 // V06 刀库展开-UV驱动. Linear spans 0-9 and 9-20. Preserve every 1/8 step from 20 to 40.

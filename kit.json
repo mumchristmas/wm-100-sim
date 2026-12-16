@@ -2,8 +2,8 @@
   "schema_version": "2.0.0",
   "name": "WM-100 Simulation Kit",
   "status": "released",
-  "version": "V06.2-1216",
-  "release_tag": "V06.2-1216",
+  "version": "V06.2.1-1216",
+  "release_tag": "V06.2.1-1216",
   "compatibility": {
     "manufacturer": "xHorse",
     "machine": "WM-100",
@@ -61,7 +61,7 @@
     },
     "post": {
       "path": "fusion/post/XM100-V06-AC-INDEX.cps",
-      "sha256": "542188ea436615965a034969b281a641853fd9994b72b318c78c8ea50f460a47"
+      "sha256": "728daa4bc9b9acdc1882c7a143994f7658977bc6ba7ccee00509bbd0fe8a13f9"
     }
   }
 }
