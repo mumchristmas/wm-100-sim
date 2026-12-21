@@ -294,15 +294,34 @@ pub struct Site {
 }
 impl Site {
     pub fn new() -> ResultX<Self> {
-        let pf = program_files()?;
-        let hub = pf.join("Xhorse/XrizoHub");
+        Self::from_image(&std::env::current_exe()?)
+    }
+    pub fn from_image(image: &Path) -> ResultX<Self> {
+        let hub = hub_directory(image)?;
         let deck = hub.join("resource/MachineModel/WaterCooling");
+        // Keep recovery on the same volume as the targets for atomic moves.
+        let mut protected = Vault {
+            path: hub.join("WM100FX").join(SET),
+        };
+        // Earlier releases placed the vault two levels above this specific
+        // layout. Only reuse an existing vault there; never create one there.
+        if !protected.path.try_exists()? {
+            if let Some(base) = hub.ancestors().nth(2) {
+                if same(&hub, &base.join("Xhorse/XrizoHub")) {
+                    let legacy = Vault {
+                        path: base.join("WM100FX").join(SET),
+                    };
+                    if legacy.seal().try_exists()? || legacy.record().try_exists()? {
+                        legacy.verify()?;
+                        protected = legacy;
+                    }
+                }
+            }
+        }
         Ok(Self {
             hub,
             deck,
-            protected: Vault {
-                path: pf.join("WM100FX").join(SET),
-            },
+            protected,
         })
     }
     pub fn binaries(&self) -> ResultX<()> {
@@ -348,9 +367,38 @@ pub fn replace_file(
 ) -> ResultX<()> {
     install(p, stage, want, expected, old)
 }
+pub fn engine_files() -> &'static serde_json::Map<String, Value> {
+    pins()["step_engine"].as_object().unwrap()
+}
 pub fn changes() -> &'static serde_json::Map<String, Value> {
     pins()["test"].as_object().unwrap()
 }
 pub fn factory_hash(k: &str) -> &'static str {
     pins()["standard"]["files"][k].as_str().unwrap()
+}
+
+// Exercise the same image-to-installation mapping used by release binaries,
+// without impersonating a host or starting a Hub process.
+#[cfg(all(test, not(any(feature = "isolated", feature = "replica"))))]
+#[test]
+fn resolve_moved_host() {
+    let root = std::env::temp_dir().join(format!("夹具 目录验证-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let result = std::panic::catch_unwind(|| {
+        let site = Site::from_image(&root.join("XrizoHub.exe")).unwrap();
+        assert_eq!(site.hub, root);
+        assert_eq!(site.deck, root.join("resource/MachineModel/WaterCooling"));
+        assert_eq!(site.protected.path, root.join("WM100FX").join(SET));
+        assert!(Site::from_image(&root.join("another.exe")).is_err());
+        assert!(Site::from_image(Path::new("XrizoHub.exe")).is_err());
+        assert!(site.binaries().is_err());
+        let (process, image) = host_handle(std::process::id()).unwrap();
+        assert!(process.running());
+        assert!(same(&image, &std::env::current_exe().unwrap()));
+        assert!(same(&module_dir().unwrap(), image.parent().unwrap()));
+    });
+    fs::remove_dir(&root).unwrap();
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
 }

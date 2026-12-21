@@ -47,5 +47,33 @@
     "CNCSim_fixture/cube_small_r.stl": "c1f73dbdc8567583c466f97070bc31755fb6c75df1d0f9e3bae2a09f6e3e81a6",
     "collision_model/cube_small_r.stl": "c1f73dbdc8567583c466f97070bc31755fb6c75df1d0f9e3bae2a09f6e3e81a6",
     "config/Config3D.ini": "90f3bdf22dd504662ceb759ec45732aa9fc4672aa87a94502003521a80385d5c"
+  },
+  "step_engine": {
+    "TKBO.dll": "6af452c5ceadbd539594d24c17385bc9b7246d57b3dd5d90c22b461224fb8ecc",
+    "TKBRep.dll": "d8da742e77d802fd69fe26c52d72fcd22683eda1a934e0071a7a7d59f8d77a3e",
+    "TKCAF.dll": "b885d6311b2b301ec909fda7f32bdb3ee11de12559cd75c85b1e7ad0f6d5bb0e",
+    "TKCDF.dll": "cb61adade95dc45f721e436edec5c56bccd9e99c7ccaab55a12891d283cbf7bb",
+    "TKDE.dll": "be2ed4224e548c6b5db96fdbe80c19a692167fd3e88b4a8edb38d55f4bfa0739",
+    "TKDESTEP.dll": "d4add88359ddf3dcea70cc15ef5d176c30f2b05d07302c8d77c29f3cc19f7dc7",
+    "TKG2d.dll": "189d4e9b7e6eb0308343ac30479004ab6fe05a46e7c3d0bb738b0e406d3de0d6",
+    "TKG3d.dll": "bba08039980b493695c9fd4d9070c775d6fc4282352585d17e490179a18e6425",
+    "TKGeomAlgo.dll": "083f73eaa51edb255f48cc2b22dede707dd82b5414782357535140f7a330b4e8",
+    "TKGeomBase.dll": "88ba443283a606cde03c1b7314f63d392515419874de6dd098efce5dac02d266",
+    "TKHLR.dll": "16b8f1ae36b47a0b95590aa2e6230780128f4cf197c53c867553c7d471382352",
+    "TKLCAF.dll": "8ba667d9ed4c858e2bf51eacd35deb609bb10e65202e010ebf1aae27811fa0ce",
+    "TKMath.dll": "db272138f6f3263bfd2414cd49536cc9029fdf5ab66acbc056cd05372ff96573",
+    "TKMesh.dll": "6ebd5f83535d0b1c27fb8cf93f299ab5b8d8b6fdf507800b6f3878fcb87bcfef",
+    "TKPrim.dll": "404f39c8626ddc284814b1a745ad6bdfba176c39d62a2e3b3ac20730d0a9bcb4",
+    "TKService.dll": "1510513aec8c98390370c22226b5cc5439c8c96ce951a12e9f6e0f66b3b22d36",
+    "TKShHealing.dll": "8ab452048019e5b68d2f84ce05c51ff7efbe40e88fe8baadda125aa43554224e",
+    "TKTopAlgo.dll": "d229ec962206ced2245e9286f2f730ec738a03976aedce59be1a1b738e8887bd",
+    "TKV3d.dll": "9feb30bc278056fbc39a69197d43e35ee2dd97fe5fc45bfd2af14f33a9305b9a",
+    "TKVCAF.dll": "1cf3a3c7f8fab6c878fa27a98f4f5695f3b82a0bfe69b85be849cae800df2b17",
+    "TKXCAF.dll": "06e38158051d49bf5365f5f8b580cc57c017d258a67fc53e21b10e28a75ff578",
+    "TKXSBase.dll": "7289bb5a8157a554d42e42129a40e3d2f67909298bcea6131c9f4663f1a8b9b8",
+    "TKernel.dll": "91ef7b1d09e3a444faf82afdc775a4bbe4556ff254bdf44eba1eab2140115113",
+    "freetype.dll": "637621e4ae51b496b8a86f9b053050d5af2ba999ea0680bbfe3d5df91f976c75",
+    "stp_to_stl.dll": "8a7e1c830f35007d8ec445fceb147601be99f0ed2971ae762f951ebf9e359b40",
+    "stp_to_stl_worker.exe": "4bda3ec9b48bea63d1a2d9563fe9f9f689a9fa498ebf2c337a15127379a215f2"
   }
 }

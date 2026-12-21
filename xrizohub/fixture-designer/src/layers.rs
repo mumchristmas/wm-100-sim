@@ -11,6 +11,11 @@ pub(super) fn populated(g: usize, c: &Value) -> bool {
 }
 #[derive(Clone)]
 pub(super) struct Part {
+    pub asset: String,
+    pub stamp: String,
+    pub guide: Vec<V>,
+    pub joints: Vec<(V, V)>,
+    pub motion: Value,
     pub id: String,
     pub center: V,
     pub lo: V,
@@ -24,6 +29,7 @@ pub(super) struct Part {
     pub depth: usize,
 }
 pub(super) struct Selection<'a> {
+    pub source_stamp: String,
     pub mesh: Cow<'a, [Solid]>,
     pub parts: Vec<Part>,
     pub closed: bool,
@@ -43,6 +49,7 @@ impl<'a> Selection<'a> {
     pub fn simple(mesh: &'a [Solid], closed: bool) -> Self {
         Self {
             mesh: Cow::Borrowed(mesh),
+            source_stamp: String::new(),
             parts: vec![],
             closed,
         }
@@ -84,12 +91,36 @@ impl Part {
             let p = at(add(pivot, apply(local, v)));
             [p[0] - point[0], p[1] - point[1]]
         });
-        json!({"id":self.id,"pivot":point,"axes":axes,"yaw":self.yaw,"closed":self.closed,
+        let handles: Vec<_> = self
+            .joints
+            .iter()
+            .map(|&(mut a, v)| {
+                if split {
+                    a[2] += self.lift()
+                }
+                let p = at(a);
+                let q = at(add(a, v));
+                json!({"at":p,"dir":[q[0]-p[0],q[1]-p[1]]})
+            })
+            .collect();
+        let guide: Vec<_> = self.guide.iter().map(|&q| at(q)).collect();
+        json!({"id":self.id,"motion":self.motion,"handles":handles,"guide":guide,"pivot":point,"axes":axes,"yaw":self.yaw,"closed":self.closed,
                "size":self.dimensions(),"center":[self.center[0],self.center[1],self.center[2]+21.],
                "bottom":self.lo[2]+21.,"top":self.hi[2]+21.,"source":self.source})
     }
     fn export(&self, pose: &Pose) -> Value {
-        json!({"id":self.id,"R":compose(pose.r,self.r),"translation":add(apply(pose.r,self.t),pose.t),"source":self.source})
+        let shifts: Vec<_> = self.motion["shifts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|a| {
+                apply(
+                    pose.r,
+                    std::array::from_fn(|i| a[i].as_f64().unwrap_or(0.) as f32),
+                )
+            })
+            .collect();
+        json!({"id":self.id,"R":compose(pose.r,self.r),"translation":add(apply(pose.r,self.t),pose.t),"bodyOffsets":shifts,"source":self.source})
     }
 }
 pub(super) fn report(parts: &[Part], pose: &Pose, cam: &Camera, split: bool) -> Vec<Value> {
@@ -194,6 +225,8 @@ pub(super) fn build<'a>(viewer: &'a Viewer, g: usize, c: &Value) -> ResultX<Sele
             add(target, apply(matrix("+Z", parent_angle), offset)),
             refpoint,
         );
+        // Mounting, origin and child support use the immutable reference shape.
+        let movement = motion::transform(&model.partition, entry, &mut points, r, t)?;
         for p in &mut points {
             *p = add(*p, t)
         }
@@ -201,6 +234,11 @@ pub(super) fn build<'a>(viewer: &'a Viewer, g: usize, c: &Value) -> ResultX<Sele
         let center = midpoint(lo, hi);
         supports.insert(id.into(), ([center[0], center[1], hi[2]], yaw, level + 1));
         parts.push(Part {
+            asset: key.to_string(),
+            stamp: model.partition.tag.clone(),
+            guide: movement.guide,
+            joints: movement.points,
+            motion: movement.meta,
             id: id.into(),
             center,
             lo,
@@ -214,6 +252,7 @@ pub(super) fn build<'a>(viewer: &'a Viewer, g: usize, c: &Value) -> ResultX<Sele
             depth: level + 1,
         });
         base.push(Solid {
+            tint: movement.tint,
             group: g,
             material: [6, 10, 11, 12, 13, 14][i % 6],
             points,
@@ -222,6 +261,7 @@ pub(super) fn build<'a>(viewer: &'a Viewer, g: usize, c: &Value) -> ResultX<Sele
     }
     Ok(Selection {
         mesh: Cow::Owned(base),
+        source_stamp: String::new(),
         closed: parts.iter().all(|p| p.closed),
         parts,
     })
@@ -262,6 +302,7 @@ pub(super) fn pick(viewer: &Viewer, v: &Value) -> ResultX<Value> {
     }
     let mut depth = f32::NEG_INFINITY;
     let mut winner = "";
+    let mut triangle = 0;
     for (s, id) in
         scene()
             .solids
@@ -293,7 +334,7 @@ pub(super) fn pick(viewer: &Viewer, v: &Value) -> ResultX<Value> {
                 })
             })
             .collect();
-        for tri in &s.faces {
+        for (index, tri) in s.faces.iter().enumerate() {
             let [a, b, c] = tri.map(|i| q[i]);
             let e = sub(b, a);
             let f = sub(c, a);
@@ -308,9 +349,33 @@ pub(super) fn pick(viewer: &Viewer, v: &Value) -> ResultX<Value> {
                 if z > depth {
                     depth = z;
                     winner = id;
+                    triangle = index;
                 }
             }
         }
     }
-    Ok(json!({"hit":winner,"view":v["view"],"exclude":v["exclude"]}))
+    let cache = viewer.components.borrow();
+    let mut body = None;
+    let mut normal = None;
+    let mut point = None;
+    if let Some(asset) = items(c)
+        .iter()
+        .find(|p| p["id"] == winner)
+        .and_then(|p| p["key"].as_str())
+        .and_then(|key| cache.get(key))
+    {
+        body = asset.partition.body.get(triangle).copied();
+        if let Some(face) = asset.solid.faces.get(triangle) {
+            let [a, b, c] = face.map(|j| asset.solid.points[j]);
+            let n = cross(sub(b, a), sub(c, a));
+            let len = dot(n, n).sqrt();
+            if len > 1e-9 {
+                normal = Some(n.map(|x| x / len));
+                point = Some(a)
+            }
+        }
+    }
+    Ok(
+        json!({"hit":winner,"body":body,"normal":normal,"pointOnFace":point,"view":v["view"],"exclude":v["exclude"]}),
+    )
 }

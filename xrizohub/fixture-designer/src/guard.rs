@@ -173,12 +173,11 @@ fn restore(site: &Site) -> ResultX<()> {
 // cancelled WM_CLOSE cannot start a second Hub or terminate an unsaved session.
 fn restart(pid: u32, nonce: u64) -> ResultX<()> {
     use std::{thread, time::Duration};
-    let parent = host_handle(pid)?;
+    let (parent, exe) = host_handle(pid)?;
     let ready = open_event(pid, nonce, "restart-ready", EVENT_MODIFY_STATE)?;
     let commit = open_event(pid, nonce, "restart-commit", PROCESS_SYNCHRONIZE)?;
     exclusive(pid)?;
-    let site = Site::new()?;
-    let exe = expected_host()?;
+    let site = Site::from_image(&exe)?;
     site.binaries()?;
     #[cfg(feature = "isolated")]
     ensure(
@@ -240,8 +239,8 @@ fn execute() -> ResultX<()> {
     )?;
     let pid: u32 = argv[2].parse()?;
     let nonce: u64 = argv[3].parse()?;
-    let site = Site::new()?;
-    let host = host_handle(pid)?;
+    let (host, image) = host_handle(pid)?;
+    let site = Site::from_image(&image)?;
     let stop = open_event(pid, nonce, "stop", PROCESS_SYNCHRONIZE)?;
     let ready = open_event(pid, nonce, "ready", EVENT_MODIFY_STATE)?;
     exclusive(pid)?;

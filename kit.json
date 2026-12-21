@@ -3,8 +3,8 @@
   "name": "WM-100 Simulation Kit",
   "status": "revised",
   "model_revision": "gauge-seat-20261221",
-  "version": "V06.2.1-1216",
-  "release_tag": "V06.2.1-1216",
+  "version": "V6.2.2-1221",
+  "release_tag": "V6.2.2-1221",
   "compatibility": {
     "manufacturer": "xHorse",
     "machine": "WM-100",
@@ -33,6 +33,8 @@
     "reference_poses": "data/reference-poses.json",
     "conventions": "docs/coordinates.md",
     "validation": "docs/validation.md",
+    "gauge_section": "docs/gauge-seat.png",
+    "gauge_check": "tests/check_gauge.py",
     "vise_alignment": "docs/vise-alignment.png",
     "post_license": "fusion/post/LICENSE",
     "post_interface": "docs/post-processor.md"
@@ -51,7 +53,7 @@
       "sha256": "5ddd9494f406a1806bdc010b311ae8c6c152e4bdce8fe713a9a7efb0000ea4fa"
     },
     "machine_f3d": {
-      "path": "fusion/machine/WM-100-FusionSim-ATC-V06.1-1216.f3d",
+      "path": "fusion/machine/WM-100-FusionSim-ATC-V6.2.2-1221.f3d",
       "sha256": "13c7b3e2c54912f6f3e2080770a78a94339ed22940179e3515f102294775cd3d",
       "post": "post"
     },
@@ -61,6 +63,7 @@
       "step": "vise_step"
     },
     "post": {
+      "version": "V06.2.1-1216",
       "path": "fusion/post/XM100-V06-AC-INDEX.cps",
       "sha256": "728daa4bc9b9acdc1882c7a143994f7658977bc6ba7ccee00509bbd0fe8a13f9"
     }

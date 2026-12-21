@@ -43,10 +43,15 @@ fn cross(a: V, b: V) -> V {
 pub(crate) mod catalog;
 #[path = "layers.rs"]
 mod layers;
+#[path = "motion.rs"]
+mod motion;
+#[path = "seat.rs"]
+mod seat;
 #[path = "stack.rs"]
 mod stack;
 #[derive(Clone)]
 struct Solid {
+    tint: Vec<u8>,
     group: usize,
     material: usize,
     points: Vec<V>,
@@ -78,6 +83,7 @@ fn scene() -> &'static Scene {
                 .map(|_| std::array::from_fn(|_| read().unwrap() as usize))
                 .collect();
             solids.push(Solid {
+                tint: vec![],
                 group: group as usize,
                 material,
                 points,
@@ -202,21 +208,22 @@ impl Camera {
             (116 * aa, 74 * aa)
         } else {
             (
-                aa * get("width", 600., 160., 2460.) as usize,
-                aa * get("height", 470., 120., 900.) as usize,
+                aa * get("width", 600., 1., 16384.) as usize,
+                aa * get("height", 470., 1., 16384.) as usize,
             )
         };
         // Dragging changes the raster only. Coordinates for handles, gauge,
         // XY snapping and the workpiece remain in full viewport pixels.
         let viewport = [w / aa, h / aa];
-        let budget = if aa == 1 {
-            (222_000.0 / (w * h) as f32).sqrt().min(1.)
-        } else {
-            1.
-        };
+        // Keep the real viewport aspect and mouse coordinates. Downsample
+        // both dimensions together on very large windows.
+        let max_pixels = if aa == 1 { 222_000.0 } else { 2_300_000.0 };
+        let budget = (max_pixels / (viewport[0] * viewport[1]) as f32)
+            .sqrt()
+            .min(1.);
         let (w, h) = (
-            (w as f32 * budget).round() as usize,
-            (h as f32 * budget).round() as usize,
+            aa * (viewport[0] as f32 * budget).round().max(1.) as usize,
+            aa * (viewport[1] as f32 * budget).round().max(1.) as usize,
         );
         let (el, az, zoom) = if small {
             (26f32, 34f32, 1.)
@@ -236,7 +243,7 @@ impl Camera {
             + v["solidStock"]["h"].as_f64().unwrap_or_default();
         let full = if v["exploded"] == true {
             (full + 49.).max(stock as f32 + 89.)
-        } else if v["designing"] == true {
+        } else if v["designing"] == true || v["solidStock"].is_object() {
             full.max(stock as f32)
         } else {
             full
@@ -294,7 +301,7 @@ impl Camera {
         ]
     }
 }
-const COLORS: [V; 15] = [
+const COLORS: [V; 16] = [
     [176., 192., 204.],
     [242., 166., 54.],
     [103., 131., 154.],
@@ -310,16 +317,18 @@ const COLORS: [V; 15] = [
     [152., 177., 79.],
     [68., 153., 196.],
     [189., 106., 136.],
+    [15., 194., 167.],
 ];
 const BG: [u8; 3] = [241, 245, 248];
 struct Raster {
+    hit: Vec<u32>,
     z: Vec<f32>,
     rgb: Vec<[u8; 3]>,
     w: usize,
     h: usize,
 }
 impl Raster {
-    fn draw(&mut self, a: V, b: V, c: V, material: usize) {
+    fn draw(&mut self, a: V, b: V, c: V, material: usize, face: u32) {
         let e = sub(b, a);
         let f = sub(c, a);
         let mut n = cross(e, f);
@@ -356,6 +365,9 @@ impl Raster {
                     if depth > self.z[row + x] {
                         self.z[row + x] = depth;
                         self.rgb[row + x] = color;
+                        if !self.hit.is_empty() {
+                            self.hit[row + x] = face;
+                        }
                     }
                 }
                 u += du;
@@ -475,6 +487,7 @@ fn blank_geometry(b: &Value, pose: &Pose) -> ResultX<Solid> {
         }
     }
     Ok(Solid {
+        tint: vec![],
         group: 0,
         material: 7,
         points,
@@ -489,13 +502,30 @@ fn draw(
     extra: &[Solid],
     blank: Option<&Solid>,
 ) -> ResultX<String> {
+    draw_scene(group, pose, cam, small, extra, blank, None)
+}
+fn draw_scene(
+    group: usize,
+    pose: &Pose,
+    cam: &Camera,
+    small: bool,
+    extra: &[Solid],
+    blank: Option<&Solid>,
+    mut picker: Option<&mut seat::Picker>,
+) -> ResultX<String> {
     let size = cam.w * cam.h;
     let mut surface = Raster {
+        hit: if picker.is_some() {
+            vec![0; size]
+        } else {
+            vec![]
+        },
         w: cam.w,
         h: cam.h,
         z: vec![f32::NEG_INFINITY; size],
         rgb: vec![if small { [255, 255, 255] } else { BG }; size],
     };
+    let mut slot = 0;
     for solid in scene().solids.iter().chain(extra).chain(blank) {
         if solid.group != group && (small || solid.group > 1) {
             continue;
@@ -512,9 +542,27 @@ fn draw(
                 })
             })
             .collect();
-        for &[a, b, c] in &solid.faces {
-            surface.draw(points[a], points[b], points[c], solid.material);
+        for (i, &[a, b, c]) in solid.faces.iter().enumerate() {
+            let color = solid
+                .tint
+                .get(i)
+                .map(|v| *v as usize)
+                .unwrap_or(solid.material);
+            let (mat, face) = match picker.as_deref_mut() {
+                Some(map) if solid.group == group => {
+                    let id = map.record(slot, solid, i, pose);
+                    (if id == 0 { 2 } else { 15 }, id)
+                }
+                _ => (color, 0),
+            };
+            surface.draw(points[a], points[b], points[c], mat, face);
         }
+        if solid.group == group {
+            slot += 1
+        }
+    }
+    if let Some(map) = picker {
+        map.pixels = std::mem::take(&mut surface.hit)
     }
     surface.encode(cam, small)
 }
@@ -544,10 +592,9 @@ impl Viewer {
             v["key"].as_str() == Some(source.key.as_str()),
             "模型已切换，请重新选择",
         )?;
-        Ok(layers::Selection::simple(
-            std::slice::from_ref(&source.solid),
-            source.closed,
-        ))
+        let mut sol = layers::Selection::simple(std::slice::from_ref(&source.solid), source.closed);
+        sol.source_stamp = format!("{}-{}", source.key, source.partition.tag);
+        Ok(sol)
     }
     fn act(&mut self, command: &str, v: &Value) -> ResultX<Value> {
         if command == "placement.inspect" {
@@ -557,9 +604,15 @@ impl Viewer {
             return inspect::review(self, v);
         }
         if command == "placement.pick" {
+            if v["stockSeat"] == true {
+                return seat::pick(self, v);
+            }
             return layers::pick(self, v);
         }
-        if command == "placement.preview" && v["designing"] == true {
+        if command == "placement.preview" {
+            self.seat_picker.take();
+        }
+        if command == "placement.preview" && (v["designing"] == true || v["motionEditor"] == true) {
             self.last_view = v.clone()
         }
         if command == "placement.cards" {
@@ -615,13 +668,33 @@ impl Viewer {
         }
         if command == "placement.preview" {
             let pose = Pose::new(group, &v["config"], extra)?;
-            let cam = Camera::new(v, &pose, false);
-            let blank = v
+            let picking = v["selectSeat"] == true;
+            let mut request = v.clone();
+            let mut seat_error = String::new();
+            let seat_height = match seat::resolve(group, &v["config"], &selected, &pose) {
+                Ok(x) => x,
+                Err(e) => {
+                    seat_error = e.to_string();
+                    None
+                }
+            };
+            if picking || !seat_error.is_empty() {
+                request["solidStock"] = Value::Null;
+            } else if let Some(z) = seat_height {
+                if request["solidStock"].is_object() {
+                    request["solidStock"]["support"] = json!(z)
+                }
+            }
+            if picking {
+                request["exploded"] = json!(false)
+            }
+            let cam = Camera::new(&request, &pose, false);
+            let blank = request
                 .get("solidStock")
                 .filter(|s| !s.is_null())
                 .map(|s| blank_geometry(s, &pose))
                 .transpose()?;
-            let exploded = v["exploded"] == true;
+            let exploded = request["exploded"] == true;
             let layers;
             let draw_parts = if exploded && group >= 5 {
                 layers = selected.lift(group, &v["config"])?;
@@ -662,7 +735,17 @@ impl Viewer {
                 .map(|(_, h)| *h);
             let collision = hit.unwrap_or_else(|| interference::check(group, &pose, extra));
             self.gauge_cache.replace(Some((fingerprint, collision)));
-            let image = draw(group, &pose, &cam, false, draw_parts, display.as_ref())?;
+            let mut map = picking.then(|| seat::Picker::new(v, group, &selected, &cam));
+            let image = draw_scene(
+                group,
+                &pose,
+                &cam,
+                false,
+                draw_parts,
+                display.as_ref(),
+                map.as_mut(),
+            )?;
+            self.seat_picker.replace(map);
             let center = cam.coords([0.; 3]);
             let axes = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|p| {
                 let q = cam.coords(p);
@@ -670,6 +753,7 @@ impl Viewer {
             });
             return Ok(
                 json!({"layers":layers::report(&selected.parts,&pose,&cam,exploded),"closed":selected.closed,"png":image,"origin":center,"point":cam.coords(pose.offset),
+            "selectSeat":picking,"seatHeight":seat_height,"seatError":seat_error,"jawDraft":v["motionEditor"]==true,
             "topStock":v["topStock"]==true,"span":span,"travel":travel,"solidStock":display.is_some(),"viewSize":cam.viewport,"raster":[cam.w/cam.aa,cam.h/cam.aa],"fast":cam.aa==1,
             "residual":crate::mount::RESIDUAL, "wcs":crate::mount::WCS,
             "delta":crate::mount::fixture_delta(pose.offset[0], pose.offset[1]),

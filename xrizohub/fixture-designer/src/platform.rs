@@ -28,7 +28,9 @@ fn folder(code: u32) -> ResultX<PathBuf> {
         "未找到 Windows 标准目录。",
     )?;
     let p = PathBuf::from(OsString::from_wide(b.split(|v| *v == 0).next().unwrap()));
-    tree(&p)?;
+    if code != CSIDL_PERSONAL {
+        tree(&p)?;
+    }
     Ok(p)
 }
 #[cfg(feature = "isolated")]
@@ -41,84 +43,118 @@ fn sandbox() -> ResultX<PathBuf> {
     tree(&p)?;
     Ok(p)
 }
-pub fn program_files() -> ResultX<PathBuf> {
+
+// Only the host image identifies an installation. Never accept a working directory,
+// a path from the UI, or a path argument to the elevated companion.
+pub fn hub_directory(image: &Path) -> ResultX<PathBuf> {
     #[cfg(feature = "isolated")]
-    {
-        Ok(sandbox()?.join("MockPF"))
-    }
-    #[cfg(not(feature = "isolated"))]
-    {
-        if cfg!(feature = "replica") {
-            Ok(folder(CSIDL_LOCAL_APPDATA)?.join("WM100-SimLab/OffCenter"))
-        } else {
-            folder(CSIDL_PROGRAM_FILESX86)
-        }
-    }
+    let fixture_image = {
+        let host = PathBuf::from(std::env::var_os("WM100_TEST_HOST").ok_or("test host missing")?);
+        ensure(same(image, &host), "unexpected test host")?;
+        let relative = PathBuf::from(std::env::var_os("WM100_TEST_HUB").ok_or("test app missing")?);
+        ensure(
+            !relative.as_os_str().is_empty()
+                && relative
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))),
+            "unsafe test path",
+        )?;
+        sandbox()?.join(relative).join("XrizoHub.exe")
+    };
+    #[cfg(feature = "isolated")]
+    let image = fixture_image.as_path();
+    ensure(
+        image.is_absolute()
+            && image
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("XrizoHub.exe")),
+        "此窗口仅支持预览。请在 XrizoHub 1.3.1 水冷版中启用。",
+    )?;
+    let dir = image.parent().ok_or("无法确定当前 Hub 所在目录。")?;
+    #[cfg(all(feature = "replica", not(feature = "isolated")))]
+    ensure(
+        dir.starts_with(replica_root()?),
+        "副本插件只允许在实验目录运行。",
+    )?;
+    tree(dir)?;
+    Ok(dir.to_owned())
+}
+
+#[cfg(all(feature = "replica", not(feature = "isolated")))]
+fn replica_root() -> ResultX<PathBuf> {
+    Ok(folder(CSIDL_LOCAL_APPDATA)?.join("WM100-SimLab/OffCenter"))
 }
 pub fn local_data() -> ResultX<PathBuf> {
     #[cfg(feature = "isolated")]
     {
         Ok(sandbox()?.join("Local"))
     }
-    #[cfg(not(feature = "isolated"))]
+    #[cfg(all(feature = "replica", not(feature = "isolated")))]
     {
-        if cfg!(feature = "replica") {
-            Ok(program_files()?.join("User"))
-        } else {
-            folder(CSIDL_LOCAL_APPDATA)
-        }
+        Ok(replica_root()?.join("User"))
+    }
+    #[cfg(not(any(feature = "replica", feature = "isolated")))]
+    {
+        folder(CSIDL_LOCAL_APPDATA)
     }
 }
-pub fn expected_host() -> ResultX<PathBuf> {
-    #[cfg(feature = "isolated")]
-    {
-        Ok(PathBuf::from(
-            std::env::var_os("WM100_TEST_HOST").ok_or("test host missing")?,
-        ))
-    }
-    #[cfg(not(feature = "isolated"))]
-    {
-        Ok(program_files()?.join("Xhorse/XrizoHub/XrizoHub.exe"))
-    }
+
+// The Hub can load a shadow copy. Find the actual DLL, even when the process
+// working directory has changed or a second installation is present.
+pub fn module_dir() -> ResultX<PathBuf> {
+    use windows_sys::Win32::System::LibraryLoader::*;
+    let mut h = null_mut();
+    let mut b = vec![0u16; 32768];
+    let n = unsafe {
+        ensure(
+            GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                module_dir as *const () as *const u16,
+                &mut h,
+            ) != 0,
+            "未找到当前夹具插件模块。",
+        )?;
+        GetModuleFileNameW(h, b.as_mut_ptr(), b.len() as u32) as usize
+    };
+    ensure(n > 0 && n < b.len(), "无法读取当前插件路径。")?;
+    let dll = PathBuf::from(OsString::from_wide(&b[..n]));
+    Ok(dll.parent().ok_or("未找到插件目录。")?.to_owned())
 }
-pub fn docs_guard() -> ResultX<PathBuf> {
-    #[cfg(not(feature = "isolated"))]
-    let root = folder(CSIDL_PERSONAL)?;
-    #[cfg(feature = "isolated")]
-    let root = sandbox()?.join("Documents");
-    Ok(root.join(concat!(
-        "XrizoHub/Extensions/wm_fixture_designer-",
-        env!("CARGO_PKG_VERSION"),
-        "/bin/win32-x64/WM100FX-Guard.exe"
-    )))
-}
+
 pub fn guard_location() -> ResultX<PathBuf> {
-    #[cfg(feature = "isolated")]
-    {
-        return docs_guard();
-    }
-    #[cfg(not(feature = "isolated"))]
-    unsafe {
-        use windows_sys::Win32::System::LibraryLoader::*;
-        let mut h = null_mut();
-        let mut b = [0u16; 2048];
-        if GetModuleHandleExW(
-            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            guard_location as *const () as *const u16,
-            &mut h,
-        ) != 0
-        {
-            let n = GetModuleFileNameW(h, b.as_mut_ptr(), b.len() as u32) as usize;
-            if n > 0 && n < b.len() {
-                let p =
-                    PathBuf::from(OsString::from_wide(&b[..n])).with_file_name("WM100FX-Guard.exe");
-                if p.try_exists()? {
-                    return Ok(p);
-                }
+    let p = module_dir()?.join("WM100FX-Guard.exe");
+    ensure(
+        p.is_file(),
+        &format!(
+            "当前插件目录缺少保护组件，请重新导入完整的 XREXT。位置为 {}",
+            p.display()
+        ),
+    )?;
+    Ok(p)
+}
+
+pub fn extension_roots(hub: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![];
+    // An in-place DLL lives under <extensions>/<plugin>/bin/win32-x64.
+    if let Ok(dir) = module_dir() {
+        if dir.ends_with("bin/win32-x64") {
+            if let Some(root) = dir.ancestors().nth(3) {
+                roots.push(root.to_path_buf());
             }
         }
-        docs_guard()
     }
+    #[cfg(feature = "isolated")]
+    let docs = sandbox().map(|p| p.join("Documents"));
+    #[cfg(not(feature = "isolated"))]
+    let docs = folder(CSIDL_PERSONAL);
+    // Shadow DLLs have no sibling plugins. Ask Windows for redirected Documents.
+    if let Ok(d) = docs {
+        roots.push(d.join("XrizoHub/Extensions"));
+    }
+    roots.push(hub.join("Extensions"));
+    roots.push(hub.join("extension"));
+    roots
 }
 pub struct Handle(pub HANDLE);
 unsafe impl Send for Handle {}
@@ -194,8 +230,8 @@ pub fn exclusive(pid: u32) -> ResultX<()> {
         ensure(GetLastError() == ERROR_NO_MORE_FILES, "未完成进程核验。")
     }
 }
-pub fn host_handle(pid: u32) -> ResultX<Handle> {
-    let mut buf = [0u16; 2048];
+pub fn host_handle(pid: u32) -> ResultX<(Handle, PathBuf)> {
+    let mut buf = vec![0u16; 32768];
     let mut n = buf.len() as u32;
     let h = Handle::valid(
         unsafe {
@@ -210,13 +246,11 @@ pub fn host_handle(pid: u32) -> ResultX<Handle> {
     ensure(
         unsafe { QueryFullProcessImageNameW(h.0, 0, buf.as_mut_ptr(), &mut n) } != 0
             && h.running()
-            && same(
-                Path::new(&OsString::from_wide(&buf[..n as usize])),
-                &expected_host()?,
-            ),
-        "仅允许指定宿主。",
+            && n > 0,
+        "无法核对当前 Hub 的进程路径。",
     )?;
-    Ok(h)
+    let image = PathBuf::from(OsString::from_wide(&buf[..n as usize]));
+    Ok((h, image))
 }
 pub fn launch(file: &Path, command: &str) -> ResultX<Handle> {
     #[cfg(any(feature = "replica", feature = "isolated"))]
@@ -228,6 +262,7 @@ pub fn launch(file: &Path, command: &str) -> ResultX<Handle> {
             "已取消 Windows 授权。",
         )?;
         let child = std::process::Command::new(file)
+            .current_dir(file.parent().ok_or("找不到保护程序目录。")?)
             .args(command.split_whitespace())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()?;

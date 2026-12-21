@@ -2,11 +2,11 @@
 import os,sys,subprocess,shutil,tempfile,hashlib,json,time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from abi import Bridge,labenv
+from abi import Bridge,labenv,TEST_APP
 root=Path(__file__).resolve().parents[1]
-work=Path(os.environ.get('CARGO_TARGET_DIR',root/'target')).resolve()
+work=Path(os.environ.get('CARGO_TARGET_DIR',root/'target')).absolute()
 b=work/'lab/release'
-orig=Path(os.environ['ProgramFiles(x86)'])/'Xhorse/XrizoHub'
+orig=Path(os.environ['WM100_HUB_DIR']).resolve()
 sub='resource/MachineModel/WaterCooling'
 folder='WaterCooling-1.3.1-399e33d9c585'
 pins=json.loads((root/'pins.json').read_bytes())
@@ -20,16 +20,18 @@ def run(t):
     def ok(text):
         print('PASS',text,flush=True);checks.append(text)
     labenv(t)
-    app=t/'MockPF/Xhorse/XrizoHub'
+    app=t/TEST_APP
     deck=app/sub
-    v=t/'MockPF/WM100FX'/folder
+    v=app/'WM100FX'/folder
     local=t/'Local/WM100-HubBackups/WaterCooling/1.3.1'/('WM100FX_'+folder)
     bak=local/'Original'
     journal=v/'active.txt'
-    bin=t/'Documents/XrizoHub/Extensions/wm_fixture_designer-1.12.0/bin/win32-x64'
+    bin=t/'插件 临时加载'/'workbench.bin'
     bin.mkdir(parents=True)
     helper=bin/'WM100FX-Guard.exe'
-    dll=b/'wm_fixture_designer.dll'
+    dll=bin/'wm_fixture_designer.dll'
+    shutil.copyfile(b/dll.name,dll)
+    os.environ['WM100_LAB_DLL']=str(dll)
     for p in [dll,b/helper.name]:assert b'WM100_TEST_HOME' in p.read_bytes()
     (t/'isolated-only.test').touch()
     assert snapshot(orig/sub)==factory
@@ -37,6 +39,7 @@ def run(t):
         (app/k).parent.mkdir(parents=True,exist_ok=True)
         shutil.copyfile(orig/k,app/k)
     ui=Bridge(dll)
+    modules=[ui.lib._handle]
     def clean():
         assert snapshot(deck)==factory and not journal.exists()
     t0=ui.enable()
@@ -62,7 +65,7 @@ def run(t):
     ok('H35 confirmed before use, disable restores')
     ui.enable();ui.do(phase='h35');assert snapshot(deck)==soft
     ui.close();clean();ok('persistent re-enable and destroy restore')
-    ui=Bridge(dll);ui.enable();ui.do(phase='h35')
+    ui=Bridge(dll);modules.append(ui.lib._handle);ui.enable();ui.do(phase='h35')
     ui.do('factory','factory');clean()
     ui.disable();ui.enable();ui.do(phase='factory')
     ok('panel returns to factory, persisted after restart')
@@ -109,13 +112,15 @@ def run(t):
     ui.enable();ui.do(phase='first');assert snapshot(bak)==factory
     ui.disable();ui.close();clean()
     ok('resumes partial backup')
+    import _ctypes
+    for handle in modules:_ctypes.FreeLibrary(handle)
     assert snapshot(orig/sub)==factory
     report=dict(tests=checks,passed=len(checks),activation_ms=round(t0,3),real_uac=False,host='isolated ABI harness with Rust DLL and guard')
     (work/'regression.json').write_text(json.dumps(report,indent=2),encoding='utf8')
     print('PASS lifecycle',len(checks),round(t0,3))
 if __name__=='__main__':
     if len(sys.argv)>1:
-        client=Bridge(b/'wm_fixture_designer.dll')
+        client=Bridge(Path(os.environ['WM100_LAB_DLL']))
         client.enable();client.do(phase='h35')
         os._exit(71)
     with tempfile.TemporaryDirectory(prefix='rust-test-',dir=work) as tmp:run(Path(tmp))

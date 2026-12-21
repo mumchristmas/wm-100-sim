@@ -17,7 +17,7 @@ class Bridge:
         assert self.call('create',None,None,c.byref(self.obj))!=0
         assert self.call('create',c.byref(self.table),None,c.byref(self.obj))==0 and self.obj.value
         info=Info(c.sizeof(Info))
-        assert self.call('get_info',self.obj,c.byref(info))==0 and info.abi==3 and info.version==b'1.12.0' and info.id==b'wm_fixture_designer'
+        assert self.call('get_info',self.obj,c.byref(info))==0 and info.abi==3 and info.version==b'1.12.1' and info.id==b'wm_fixture_designer'
     def call(self,n,*args):
         return getattr(self.lib,'xrizo_plugin_'+n)(*args)
     def enable(self):
@@ -44,8 +44,11 @@ class Bridge:
         assert self.call('invoke',self.obj,b'unknown',b'{}')!=0
         assert self.send('fixture.defaults')==dict(normal='+Z',rotation=0,datum=None,dx=0,dy=0,dz=0,gauge=True)
         assert self.call('on_ui_message',self.obj,b'{}')==0
-def labenv(home):
+TEST_APP = Path('模拟工作站 A') / '厂商程序 便携副本' / '工程软件'
+
+def labenv(home,app=TEST_APP):
     buf=c.create_unicode_buffer(2048)
     c.windll.kernel32.GetModuleFileNameW(None,buf,len(buf))
     os.environ['WM100_TEST_HOME']=str(home)
     os.environ['WM100_TEST_HOST']=buf.value
+    os.environ['WM100_TEST_HUB']=str(app)

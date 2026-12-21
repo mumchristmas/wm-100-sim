@@ -82,6 +82,7 @@ pub(super) fn build(g: usize, v: &Value, explode: bool) -> ResultX<Vec<Solid>> {
     let mut out = vec![];
     if g == 12 {
         out.push(Solid {
+            tint: vec![],
             group: g,
             material: 0,
             points: vec![[0., 0., -21.]],
@@ -105,6 +106,7 @@ pub(super) fn build(g: usize, v: &Value, explode: bool) -> ResultX<Vec<Solid>> {
             .map(|p| [sign * p[0], sign * p[1] + dist, p[2] + lift])
             .collect();
         out.push(Solid {
+            tint: vec![],
             group: g,
             material: s.material,
             points,

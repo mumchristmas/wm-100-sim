@@ -41,10 +41,7 @@ fn begin_restart() -> ResultX<Handle> {
     use std::os::windows::{io::IntoRawHandle, process::CommandExt};
     use windows_sys::Win32::{System::Threading::CREATE_NO_WINDOW, UI::WindowsAndMessaging::*};
     let (id, path, _file, nonce) = guard_session()?;
-    ensure(
-        same(&std::env::current_exe()?, &expected_host()?),
-        "仅可从 Hub 内重启。",
-    )?;
+    check_host()?;
     let ready = create_event(id, nonce, "restart-ready")?;
     let commit = create_event(id, nonce, "restart-commit")?;
     let window = || -> ResultX<_> {
@@ -188,10 +185,6 @@ impl Status {
 }
 fn check_host() -> ResultX<Site> {
     let site = Site::new()?;
-    ensure(
-        same(&std::env::current_exe()?, &expected_host()?),
-        "此窗口仅支持预览。请在默认安装的 XrizoHub 1.3.1 水冷版中启用。",
-    )?;
     site.binaries()?;
     Ok(site)
 }

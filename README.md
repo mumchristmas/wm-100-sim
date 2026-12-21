@@ -5,15 +5,15 @@
 | 用途 | 文件与说明 |
 | --- | --- |
 | 通用建模与仿真 | [STEP 与装配映射](cad/) · [运动学数据](data/) · [坐标约定](docs/coordinates.md) |
-| Autodesk Fusion · 毫米制三轴与 A/C 分度（3+2） | [V06.2.1-1216 套件](https://github.com/mumchristmas/wm-100-sim/releases/download/V06.2.1-1216/WM-100-V06.2.1-1216.zip) · [单独下载 CPS](https://github.com/mumchristmas/wm-100-sim/releases/download/V06.2.1-1216/XM100-V06-AC-INDEX.cps) · [安装与对位](docs/install.md) |
-| XrizoHub · 离线装夹仿真 | [fixture-v1.12.0 预发布版](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-v1.12.0) · [安装与恢复](xrizohub/fixture-designer/) |
+| Autodesk Fusion · 毫米制三轴与 A/C 分度（3+2） | [V6.2.2-1221 套件 ZIP](https://github.com/mumchristmas/wm-100-sim/releases/download/V6.2.2-1221/WM-100-V6.2.2-1221.zip) · [配套 CPS](fusion/post/XM100-V06-AC-INDEX.cps) · [安装与对位](docs/install.md) |
+| XrizoHub · 离线装夹仿真 | [夹具定位 1.12.1 · 技术演示](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-v1.12.1) · [安装与恢复](xrizohub/fixture-designer/README.md#构建产物与安装) |
 
 > [!WARNING]
-> **请更新后处理器并重新生成 NC。** V06-1215、V06.1-1216 的常规 NC 缺少自动换刀后的对刀指令。V06.2-1216 已恢复自动对刀，但手动「测量刀具」仍可能只在仿真中出现。V06.2.1-1216 统一了自动与手动对刀。仅更新对刀逻辑时，已导入 V06.1-1216 机床的用户只需[替换 CPS 并复核输出](docs/install.md#更新后处理器)。
+> **从旧版升级时请核对后处理器。** V06-1215、V06.1-1216 的常规 NC 缺少自动换刀后的对刀指令。V06.2-1216 恢复了自动对刀，但手动测量仍可能只在仿真中出现。V6.2.2-1221 沿用 V06.2.1-1216 的 CPS。使用更早版本时，请[更新 CPS 并重新生成 NC](docs/install.md#更新后处理器)。
 
 ## CAD 与独立仿真
 
-仓库中的整机 STEP、转台 STEP 和机床 F3D 已修正[校准球规的安装位置](docs/coordinates.md#固定校准球规)。V06.2.1-1216 发布包保留原模型。需要修正时，请使用下方仓库文件并[重新导入机床](docs/install.md#校准球规模型更新)。
+**V6.2.2-1221** 修正了整机 STEP、独立转台 STEP 与机床 F3D 中的[校准球规位置](docs/coordinates.md#固定校准球规)。从 V06.2.1-1216 发布包升级时，请[重新导入机床](docs/install.md#校准球规模型更新)。已有的工件坐标系和后处理器保持不变。
 
 | 用途 | 文件与基准 |
 | --- | --- |
@@ -22,24 +22,27 @@
 | 可换钳口 | [右侧 STEP](cad/jaws/) 包含大方、小方、大 V 主体、小 V 镶块和 H35 台阶钳口。小圆夹持用大 V 主体配镶块。 |
 | 运动计算 | 按[坐标与运动学](docs/coordinates.md)读取[轴线、限位与偏置](data/kinematics.json)和[刀库轨迹](data/magazine.csv)，用[参考姿态](data/reference-poses.json)核对计算结果。 |
 
-钳口以虎钳闭合位置为基准。复制右件，绕底座原点的 Z 轴旋转 180° 得到左件，再沿 ±Y 对称移动。小 V 镶块在全闭位置会相互干涉。钳口 STEP 单独提供，未收入 V06.2.1-1216 下载包。
+钳口以虎钳闭合位置为基准。复制右件，绕底座原点的 Z 轴旋转 180° 得到左件，再沿 ±Y 对称移动。小 V 镶块在全闭位置会相互干涉。钳口 STEP 在仓库中单独提供，未收入 Fusion 套件。
 
 > [!IMPORTANT]
 > **H35 台阶钳口尚未经过实物验证。** 该设计仅作为插件和离线仿真的辅助数据，不能作为制造或实际装夹的依据。
 
 ## XrizoHub 夹具定位
 
-在 XrizoHub 中选择钳口、导入 STEP 或 STL 夹具、调整毛坯位置并预览仿真 G54。可放大预览方案、隐藏毛坯并定位未闭合的网格。插件采用 Rust 和 QML，通过 XrizoHub 插件接口加载。STEP 导入依赖本机 Hub 的转换组件。
+> [!WARNING]
+> **1.12.1 为技术演示，仅供离线仿真。** 夹具碰撞检测仍需实测验证。即使仿真未报警，也可能发生碰撞。请勿依据仿真结果进行实际加工。
 
-预发布版未签名，仅支持 Windows x64 默认路径安装的 XrizoHub 1.3.1 水冷版。使用前断开机床网络和 USB。载入方案会修改本机仿真模型与配置，升级或卸载前请先恢复原厂文件。
+在 XrizoHub 中选择钳口、导入 STEP 或 STL 夹具、手动调整卡爪开度、点选夹持基准面并预览仿真 G54。可放大预览方案、隐藏毛坯并定位未闭合的网格。插件采用 Rust 和 QML，通过 XrizoHub 插件接口加载。STEP 导入依赖本机 Hub 的转换组件。
 
-[下载 .xrext](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-v1.12.0/wm_fixture_designer-win32-x64-1.12.0.xrext) · [安装、恢复与源码构建](xrizohub/fixture-designer/)
+本演示版未签名，支持 Windows x64 上原厂文件校验通过的 XrizoHub 1.3.1 水冷版。插件按当前 Hub 和插件模块的位置查找资源，支持自定义安装目录。使用前断开机床网络和 USB。载入方案会修改本机仿真模型与配置，升级或卸载前请先恢复原厂文件。
+
+[下载 .xrext](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-v1.12.1/wm_fixture_designer-win32-x64-1.12.1.xrext) · [安装、恢复与源码构建](xrizohub/fixture-designer/)
 
 ## Autodesk Fusion 适配
 
-机床配置 V06-ATC R1 · [套件文件清单](kit.json) · [验证范围](docs/validation.md)
+套件 V6.2.2-1221 · 机床配置 V06-ATC R1 · [套件文件清单](kit.json) · [验证范围](docs/validation.md)
 
-[机床 F3D](fusion/machine/WM-100-FusionSim-ATC-V06.1-1216.f3d) 由 Fusion 机床库导出，包含可编辑的机床模型、运动轴和碰撞设置。
+[机床 F3D](fusion/machine/WM-100-FusionSim-ATC-V6.2.2-1221.f3d) 由 Fusion 机床库导出，包含可编辑的机床模型、运动轴和碰撞设置。
 
 | 用途 | 操作 |
 | --- | --- |

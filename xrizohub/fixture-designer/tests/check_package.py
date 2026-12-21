@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 from abi import Bridge
@@ -69,7 +70,7 @@ def check(path):
     with tempfile.TemporaryDirectory() as temp, ZipFile(path) as z:
         assert z.testzip() is None
         for rel in ("manifest.xml", "assets/main.qml", "assets/Position.qml",
-                    "assets/Placement.js", "assets/Handles.qml"):
+                    "assets/Placement.js", "assets/Handles.qml", "assets/JawControl.qml"):
             assert z.read(rel) == (ROOT / rel).read_bytes()
         for key, src in MASTERS.items():
             assert z.read(f"assets/examples/WM100FX_{key}.step") == src.read_bytes()
@@ -78,6 +79,12 @@ def check(path):
         dll = Path(z.extract("bin/win32-x64/wm_fixture_designer.dll", temp))
         guard = z.read("bin/win32-x64/WM100FX-Guard.exe")
         raw = dll.read_bytes()
+        manifest = ET.fromstring(z.read("manifest.xml"))
+        for field, message in (("displayNameZh", "技术演示"), ("descriptionZh", "夹具碰撞检测仍需实测验证")):
+            label = manifest.findtext(field)
+            assert message in label and label.encode("utf-8") in raw
+        assert "Technology Demo" in manifest.findtext("displayNameEn")
+        assert "physical validation" in manifest.findtext("descriptionEn")
         assert b"WM100_TEST_HOME" not in raw and b"WM100_TEST_HOME" not in guard
         assert hashlib.sha256(guard).hexdigest().encode() in raw
         check_templates(raw)
@@ -88,7 +95,7 @@ def check(path):
             bridge.close()
             import _ctypes
             _ctypes.FreeLibrary(bridge.lib._handle)
-    print("PASS archive, STEP masters, guard, ABI v3, eight presets and preview checks")
+    print("PASS archive, demo notices, STEP masters, guard, ABI v3, eight presets and preview checks")
 
 
 if __name__ == "__main__":

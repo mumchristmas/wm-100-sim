@@ -13,6 +13,8 @@ Rectangle {
     readonly property color teal:"#067669"
     readonly property color line:"#d7e3e8"
     readonly property int inset:width<470?10:width<800?16:24
+    readonly property string collisionStatus:"夹具碰撞检测仍需实测验证"
+    readonly property string demoWarning:"技术演示 · "+collisionStatus+"。即使仿真未报警，也可能发生碰撞。请勿据此进行实际加工。"
     property int tab:0
     property string phase:"starting"
     property string detail:"正在核对原厂夹具…"
@@ -302,9 +304,12 @@ Rectangle {
         LabelText{id:tagText;anchors.centerIn:parent;color:parent.quiet?root.muted:root.teal;font.weight:Font.DemiBold;font.pixelSize:12}
     }
     Rectangle{
-        id:header;width:parent.width;height:root.width<520?49:57;color:"white"
+        id:header;width:parent.width;color:"white"
+        readonly property int navHeight:root.width<520?49:57
+        readonly property bool stacked:root.width<1000
+        height:navHeight+(stacked?demoNote.height+12:0)
         RowLayout{
-            x:root.inset;width:parent.width-2*x;height:parent.height;spacing:root.width<500?0:10
+            x:root.inset;width:parent.width-2*x;height:header.navHeight;spacing:root.width<500?0:10
             Heading{visible:root.width>=780;text:"WM-100";font.pixelSize:16;Layout.rightMargin:16}
             Repeater{
                 model:["夹具方案","装配定位","夹具设计/导入器"]
@@ -331,8 +336,26 @@ Rectangle {
                 }
             }
             Item{visible:root.width>=600;Layout.fillWidth:true}
+            Item{ id:demoSlot;visible:!header.stacked;Layout.preferredWidth:demoNote.implicitWidth;Layout.rightMargin:6 }
             Rectangle{visible:root.width>=600;width:8;height:8;radius:4;color:root.restartRequired?"#c47519":root.backed?"#1ba67e":"#d99643"}
-            LabelText{visible:root.width>=600;text:root.now;Layout.maximumWidth:Math.min(300,root.width*.25);elide:Text.ElideRight}
+            LabelText{visible:root.width>=600;text:root.now;Layout.minimumWidth:0;Layout.maximumWidth:Math.min(300,root.width*.25);elide:Text.ElideRight}
+        }
+        Row{
+            id:demoNote;objectName:"demoNotice";spacing:7
+            x:root.inset+(header.stacked?0:demoSlot.x)
+            y:header.stacked?header.navHeight+6:Math.round((header.navHeight-height)/2)
+            Rectangle{
+                width:badgeText.implicitWidth+14;height:23;radius:6;color:"#fff0d3"
+                LabelText{id:badgeText;anchors.centerIn:parent;text:"技术演示";font.pixelSize:12;font.weight:Font.DemiBold;color:"#864307"}
+            }
+            LabelText{
+                height:23;text:root.collisionStatus;font.pixelSize:12;color:"#884912"
+            }
+            HoverHandler{id:demoHover}
+            Basic.ToolTip{
+                visible:demoHover.hovered;delay:400
+                text:root.demoWarning;width:Math.min(root.width-24,360)
+            }
         }
         Rectangle{y:parent.height;height:1;width:parent.width;color:root.line}
     }
@@ -427,7 +450,8 @@ Rectangle {
                 Rectangle{
                     id:thumb
                     x:9;y:9;width:tile.width-18
-                    height:Math.round(Math.max(172,Math.min(336,width*.63,Math.max(186,root.height-(root.restartRequired?605:550)))))
+                    height:Math.round(Math.max(172,Math.min(width*.87,Math.max(186,
+                        (page.availableHeight-oem.height-136)/Math.max(1,Math.ceil(grid.entries.length/grid.columns))-141))))
                     color:"#f1f5f8";radius:9;clip:true
                     Image{anchors.fill:parent;source:root.photo(tile.entry);fillMode:Image.PreserveAspectFit;cache:false;smooth:true;mipmap:true}
                     LabelText{visible:!root.photo(tile.entry);anchors.centerIn:parent;text:"STEP / STL";font.weight:Font.DemiBold}
@@ -458,7 +482,7 @@ Rectangle {
                 }
                 LabelText{
                     x:14;y:thumb.height+65;width:parent.width-28;height:19;elide:Text.ElideRight;font.pixelSize:12
-                    text:tile.entry.issue || root.location(tile.entry)+(tile.entry.config.blank && tile.entry.config.blank.included!==false?"   ·   承托 "+Number(Number(tile.entry.config.blank.support || 0).toFixed(3))+" mm":"")
+                    text:tile.entry.issue || root.location(tile.entry)+(tile.entry.config.blank && tile.entry.config.blank.included!==false?(tile.entry.config.seat?"   ·   基准面 Z ":"   ·   承托 ")+Number(Number(tile.entry.config.blank.support || 0).toFixed(3))+" mm":"")
                     color:tile.entry.issue?"#9e481e":root.muted
                 }
                 RowLayout{
@@ -484,7 +508,7 @@ Rectangle {
     Basic.ScrollView{
         id:page
         anchors.top:ribbon.bottom;anchors.bottom:parent.bottom;width:parent.width
-        clip:true;contentWidth:availableWidth;contentHeight:form.implicitHeight+32
+        clip:true;contentWidth:availableWidth;contentHeight:form.implicitHeight+24
         ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
         ColumnLayout{
             id:form;x:root.inset;y:12;width:Math.max(1,page.availableWidth-2*x)
@@ -492,7 +516,7 @@ Rectangle {
             ColumnLayout{
                 Layout.fillWidth:true;visible:root.tab===0;spacing:14
                 Rectangle{
-                    id:oem
+                    id:oem;objectName:"factoryArea"
                     radius:14;border.color:root.factory?"#9ed4c6":root.line;color:"white"
                     Layout.fillWidth:true;implicitHeight:oemBody.implicitHeight+2*oemBody.x
                     ColumnLayout{
@@ -525,7 +549,7 @@ Rectangle {
                                     required property int index
                                     objectName:"oem"+index;hoverEnabled:true
                                     Layout.fillWidth:true;Layout.preferredWidth:100;Layout.minimumWidth:0
-                                    implicitHeight:oemGrid.columns===2?107:Math.min(178,Math.max(104,root.height-(root.restartRequired?618:565)),Math.max(127,oemGrid.width*.162))
+                                    implicitHeight:oemGrid.columns===2?107:Math.max(104,Math.min(page.availableHeight*.245,oemGrid.width*.18,root.height-(root.restartRequired?618:565)))
                                     background:Rectangle{radius:10;color:"#f1f5f8";border.color:block.hovered?root.teal:"#e9eff2"}
                                     contentItem:Item{
                                         Image{anchors.fill:parent;anchors.bottomMargin:30;anchors.topMargin:1;source:block.modelData.image;fillMode:Image.PreserveAspectFit;cache:false}
@@ -575,7 +599,7 @@ Rectangle {
             }
             Position{
                 id:work;objectName:"work";visible:root.tab!==0;Layout.fillWidth:true;Layout.minimumWidth:0
-                controller:root;host:root.bridge;available:page.availableHeight
+                controller:root;host:root.bridge;available:Math.max(0,page.availableHeight-24)
             }
         }
     }
@@ -884,7 +908,12 @@ Rectangle {
             }
             LabelText{
                 Layout.fillWidth:true;wrapMode:Text.Wrap
-                text:root.candidate?"显示与碰撞模型将同步更新，开口固定。重启后先加载程序，再按上述尺寸建坯，核对 G54 和刀路。":"重启后先加载程序，再重新建坯。"
+                text:root.candidate?"显示模型和碰撞模型将同步更新，卡爪开度固定。重启后先加载程序，再按上述尺寸建坯，核对 G54 和刀路。":"重启后先加载程序，再重新建坯。"
+            }
+            LabelText{
+                objectName:"switchCollisionNotice";visible:!!root.candidate
+                Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#933b0e";font.weight:Font.DemiBold
+                text:root.demoWarning
             }
             LabelText{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"仅限离线仿真。请先退出仿真并断开机床连接。";color:"#a24915"}
             RowLayout{
@@ -896,7 +925,7 @@ Rectangle {
                     onClicked:{
                         confirm.close();root.scrollStart();root.recent=""
                         if(!root.candidate){root.fixtureCommand("factory");return}
-                        root.phase="busy";root.attempts=0;root.problem="";root.detail="正在切换装配并核对碰撞模型…"
+                        root.phase="busy";root.attempts=0;root.problem="";root.detail="正在切换装配并核对模型文件…"
                         root.send("placement.switch",{id:root.candidate.id,signature:root.candidate.signature,confirmed:true})
                     }
                 }
@@ -908,6 +937,7 @@ Rectangle {
         contentItem:ColumnLayout{
             spacing:12
             Heading{text:"已导出装配包"}
+            LabelText{objectName:"exportCollisionNotice";Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#933b0e";font.weight:Font.DemiBold;text:root.demoWarning}
             LabelText{Layout.fillWidth:true;wrapMode:Text.Wrap;text:(work.kit && work.kind!=="table"?"另含独立夹具 STEP。":"")+"原件、装配配置及定位后的 STL 已打包。毛坯单独存放。"}
             TextEdit{id:pathBox;Layout.fillWidth:true;readOnly:true;selectByMouse:true;wrapMode:TextEdit.WrapAnywhere;text:root.outputPath;color:root.ink;font.pixelSize:13}
             RowLayout{

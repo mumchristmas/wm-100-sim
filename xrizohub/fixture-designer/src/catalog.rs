@@ -304,6 +304,7 @@ pub(super) fn list() -> ResultX<Value> {
     Ok(json!({"plans":rows,"assets":assets,"skipped":skipped}))
 }
 pub(super) fn save(viewer: &Viewer, v: &Value) -> ResultX<Value> {
+    motion::validate(&v["config"])?;
     let label = v["label"].as_str().unwrap_or("").trim();
     ensure(
         !label.is_empty() && label.chars().count() <= 64 && !label.chars().any(char::is_control),
@@ -312,6 +313,7 @@ pub(super) fn save(viewer: &Viewer, v: &Value) -> ResultX<Value> {
     let g = model(v)?;
     let parts = viewer.selected(g, v)?;
     let pose = Pose::new(g, &v["config"], &parts)?;
+    seat::check(g, &v["config"], &parts, &pose)?;
     let mut o = plan(
         label,
         v["model"].as_str().unwrap(),

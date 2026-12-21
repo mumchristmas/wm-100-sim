@@ -45,8 +45,14 @@ function prepare(raw) {
                 for (var k of ["x","y","z","rx","ry","rz"]) {
                     a[k]=Math.round(decimal(p[k],"元件偏移",k.length===1?1200:36000)*1000)/1000
                 }
+                if(p.motion && typeof p.motion==="object") a.motion=JSON.parse(JSON.stringify(p.motion))
                 return a
             })
+        }
+        if (raw.seat != null) {
+            if(!raw.seat.owner || !Number.isInteger(raw.seat.face) || raw.seat.face<0)
+                throw new Error("夹持基准面记录无效，请重新选面")
+            values.seat=JSON.parse(JSON.stringify(raw.seat))
         }
         if (raw.blank != null) {
             var b = raw.blank

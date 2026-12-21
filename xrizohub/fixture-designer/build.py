@@ -20,7 +20,7 @@ TARGET = Path(os.getenv("CARGO_TARGET_DIR", HERE / "target")).resolve()
 PACKAGE = tomllib.loads((HERE / "Cargo.toml").read_text("utf-8"))["package"]
 NAME, VERSION = PACKAGE["name"], PACKAGE["version"]
 OUT = ROOT / "dist" / f"fixture-v{VERSION}"
-UI = ("assets/main.qml", "assets/Handles.qml", "assets/Position.qml", "assets/Placement.js")
+UI = ("assets/main.qml", "assets/Handles.qml", "assets/Position.qml", "assets/Placement.js", "assets/JawControl.qml")
 GUARD = "WM100FX-Guard.exe"
 LIB = NAME + ".dll"
 
@@ -96,8 +96,11 @@ def archive(path, files):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--test-hub", action="store_true", help="Also run isolated tests using a local stock Hub 1.3.1 installation")
+    parser.add_argument("--test-hub", type=Path, metavar="DIR", nargs="?", const=Path("."),
+                        help="Run isolated tests with a stock Hub 1.3.1 directory")
+    parser.add_argument("--out", type=Path, default=OUT, help="Choose an output directory")
     args = parser.parse_args()
+    out = args.out.resolve()
     if not __debug__:
         raise RuntimeError("Run Python with assertions enabled")
     manifest = ET.parse(HERE / "manifest.xml")
@@ -116,8 +119,9 @@ def main():
     binaries = compile_pair(cad)
     if args.test_hub:
         compile_pair(cad, isolated=True)
-        env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET))
-        subprocess.run([sys.executable, "-B", "tests/lifecycle.py"], cwd=HERE, env=env, check=True)
+        env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET), WM100_HUB_DIR=str(args.test_hub.resolve()))
+        for test in ("lifecycle.py", "portable.py"):
+            subprocess.run([sys.executable, "-B", "tests/" + test], cwd=HERE, env=env, check=True)
 
     files = {name: HERE / name for name in ("manifest.xml", *UI)}
     for key in models:
@@ -133,15 +137,15 @@ def main():
                    cwd=HERE, env=dict(os.environ, CARGO_TARGET_DIR=str(TARGET)), check=True)
     archive(source, source_files())
 
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     sums = []
     for path in (installer, source):
-        temp = OUT / (path.name + ".partial")
+        temp = out / (path.name + ".partial")
         temp.write_bytes(path.read_bytes())
-        temp.replace(OUT / path.name)
+        temp.replace(out / path.name)
         sums.append(f"{digest(path)}  {path.name}\n")
-    (OUT / "SHA256SUMS.txt").write_bytes("".join(sums).encode("ascii"))
-    print(OUT)
+    (out / "SHA256SUMS.txt").write_bytes("".join(sums).encode("ascii"))
+    print(out)
     print("".join(sums), end="")
 
 

@@ -61,6 +61,7 @@ impl Viewer {
         )?;
         ensure(payload.len() < 131072, "定位参数过长")?;
         let v: Value = serde_json::from_str(payload)?;
+        motion::validate(&v["config"])?;
         ensure(v["confirmed"] == true, "请确认隔离机床后应用到仿真")?;
         let group = model(&v)?;
         ensure(layers::populated(group, &v["config"]), "请先添加夹具。")?;
@@ -79,6 +80,7 @@ impl Viewer {
         let extra = selected.as_ref();
         ensure(selected.closed, "组合中存在开放网格，请更换为封闭实体。")?;
         let pose = Pose::new(group, &v["config"], extra)?;
+        seat::check(group, &v["config"], &selected, &pose)?;
         let xy = mount::stock(v.get("stock"), pose.offset)?;
         ensure(
             pose.lo[2].abs() <= 0.001,
@@ -180,10 +182,12 @@ impl Viewer {
 // Export in the table frame. Never export exploded display offsets.
 impl Viewer {
     pub(super) fn package(&self, v: &Value) -> ResultX<Value> {
+        motion::validate(&v["config"])?;
         use std::io::{Cursor, Write};
         let g = model(v)?;
         let parts = self.selected(g, v)?;
         let pose = Pose::new(g, &v["config"], &parts)?;
+        seat::check(g, &v["config"], &parts, &pose)?;
         let mut combined = header();
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let mut put = |name: &str, bytes: &[u8]| -> ResultX<()> {

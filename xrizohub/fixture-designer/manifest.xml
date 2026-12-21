@@ -2,11 +2,11 @@
 <package>
     <pluginUid>1483522091</pluginUid>
     <name>wm_fixture_designer</name>
-    <version>1.12.0</version>
-    <displayNameZh>WM-100 夹具定位</displayNameZh>
-    <displayNameEn>WM-100 Fixture Placement</displayNameEn>
-    <descriptionZh>夹具方案、装配定位和夹具设计/导入器。支持从四种原厂配置命名新建、H35 示例、管理元件库、导入 STEP / STL 和拖动毛坯同步仿真 G54。仅限 1.3.1 水冷版离线仿真。</descriptionZh>
-    <descriptionEn>Built-in fixture designer, four factory setups and an H35 example. Local STEP and STL library for offline simulation.</descriptionEn>
+    <version>1.12.1</version>
+    <displayNameZh>WM-100 夹具定位 · 技术演示</displayNameZh>
+    <displayNameEn>WM-100 Fixture Placement · Technology Demo</displayNameEn>
+    <descriptionZh>技术演示，仅限 XrizoHub 1.3.1 水冷版离线仿真。夹具碰撞检测仍需实测验证。即使仿真未报警，也可能发生碰撞。请勿据此进行实际加工。支持 STEP / STL 导入、卡爪开合、夹持基准面和仿真 G54 预览。</descriptionZh>
+    <descriptionEn>Technology demo for offline simulation in XrizoHub 1.3.1 (water-cooled). Fixture collision detection still needs physical validation. A simulation without warnings can miss collisions. Do not use these results to run the machine.</descriptionEn>
     <author>WM-100 Fixture Designer</author>
     <keywords>夹具;夹具库;转台;定位;STEP;STL;fixture;WM-100</keywords>
     <uiLanguages>zh</uiLanguages>

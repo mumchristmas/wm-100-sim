@@ -1,10 +1,10 @@
 //! Uses the local, pinned STEP worker supplied with Hub. No CAD code runs elevated.
 use super::*;
 use crate::mount::*;
+use crate::step_engine::engine;
 use std::{
     collections::HashMap,
     fs,
-    io::Read,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub(super) struct Import {
+    pub(super) partition: motion::Partition,
     pub(super) solid: Solid,
     pub(super) key: String,
     pub(super) name: String,
@@ -28,6 +29,7 @@ impl Import {
 }
 #[derive(Default)]
 pub struct Viewer {
+    pub(super) seat_picker: std::cell::RefCell<Option<seat::Picker>>,
     pub(super) components: std::cell::RefCell<HashMap<String, Import>>,
     pub(super) last_view: Value,
     adding_asset: bool,
@@ -43,63 +45,6 @@ impl Drop for Viewer {
     fn drop(&mut self) {
         self.stop()
     }
-}
-const SOURCE: &str = "extension/sample/official_step_mesh-win32-x64-1.0.0.xrext";
-const ZIP_SHA: &str = "a238d65cdbbcd10de3314c93c70f620599d8fe26b40b41036b48a733aa033179";
-const WORKER: &str = "stp_to_stl_worker.exe";
-fn engine() -> ResultX<(PathBuf, Vec<fs::File>)> {
-    let src = store::Site::new()?.hub.join(SOURCE);
-    let raw =
-        store::read(&src).map_err(|_| "缺少 Hub 自带的格式转换组件，请核对 1.3.1 安装目录。")?;
-    ensure(
-        store::sha(&raw) == ZIP_SHA,
-        "本机格式转换组件与已验证版本不符。",
-    )?;
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(raw))?;
-    let cache = library()?.parent().unwrap().join("Engine-1.0.0-a238d65c");
-    fs::create_dir_all(&cache)?;
-    store::tree(&cache)?;
-    let mut locks = vec![];
-    let mut names = vec![];
-    for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
-        let Some(name) = entry
-            .name()
-            .strip_prefix("bin/win32-x64/")
-            .map(str::to_owned)
-        else {
-            continue;
-        };
-        if name.contains(['\\', '/']) || !(name == WORKER || name.ends_with(".dll")) {
-            continue;
-        }
-        let path = cache.join(&name);
-        let mut data = Vec::new();
-        entry.read_to_end(&mut data)?;
-        let digest = store::sha(&data);
-        if !path.try_exists()? {
-            store::replace_file(
-                &path,
-                &cache.join(format!("extract-{}.tmp", std::process::id())),
-                &data,
-                &digest,
-                None,
-            )?;
-        }
-        locks.push(store::open(&path)?);
-        ensure(store::hash(&path)? == digest, "格式转换组件校验失败。")?;
-        names.push(name);
-    }
-    for f in fs::read_dir(&cache)? {
-        ensure(
-            names.iter().any(|n| {
-                f.as_ref()
-                    .is_ok_and(|e| e.file_name().to_str() == Some(n.as_str()))
-            }),
-            "格式转换目录中有未知文件。",
-        )?;
-    }
-    Ok((cache.join(WORKER), locks))
 }
 fn path_from(v: &Value) -> ResultX<PathBuf> {
     let raw = v["path"].as_str().ok_or("请选择 STEP 文件")?;
@@ -157,16 +102,23 @@ fn decode(b: &[u8], key: String, name: String) -> ResultX<Import> {
     }
     ensure(!faces.is_empty(), "没有可显示的三角面")?;
     let closed = edges.values().all(|v| *v == 0);
+    let mut solid = Solid {
+        group: 4,
+        material: 6,
+        points,
+        faces,
+        tint: vec![],
+    };
+    let mut partition = motion::partition(&mut solid, closed, b);
+    if partition.tag.is_empty() {
+        partition.tag = store::sha(b)[..24].into();
+    }
     Ok(Import {
+        partition,
         key,
         name,
         closed,
-        solid: Solid {
-            group: 4,
-            material: 6,
-            points,
-            faces,
-        },
+        solid,
     })
 }
 fn last() -> ResultX<Option<Import>> {

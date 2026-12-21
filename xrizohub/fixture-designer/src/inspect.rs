@@ -14,6 +14,7 @@ fn output(
     view: &Value,
     card: bool,
 ) -> ResultX<Value> {
+    seat::check(g, cfg, parts, pose)?;
     let stock = &cfg["blank"];
     let populated = layers::populated(g, cfg);
     let included = populated && stock.is_object() && stock["included"] != false;

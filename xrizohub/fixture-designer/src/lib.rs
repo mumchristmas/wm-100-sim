@@ -4,6 +4,7 @@ mod platform;
 mod preview;
 mod session;
 mod store;
+mod step_engine;
 use session::{Session, Task};
 use xrizo_plugin_abi::*;
 
@@ -30,11 +31,11 @@ impl Fixture {
 }
 impl XrizoPlugin for Fixture {
     const INFO:AbiPluginInfo=AbiPluginInfo{
-        id:if cfg!(feature="replica"){c_str_ptr!("wm_xy_lab")}else{c_str_ptr!("wm_fixture_designer")},name:if cfg!(feature="replica"){c_str_ptr!("WM-100 偏心副本测试")}else{c_str_ptr!("WM-100 夹具定位")},
+        id:if cfg!(feature="replica"){c_str_ptr!("wm_xy_lab")}else{c_str_ptr!("wm_fixture_designer")},name:if cfg!(feature="replica"){c_str_ptr!("WM-100 偏心副本测试")}else{c_str_ptr!("WM-100 夹具定位 · 技术演示")},
         version:c_str_ptr!(env!("CARGO_PKG_VERSION")),author:c_str_ptr!("WM-100 Fixture Designer"),
-        description:c_str_ptr!("内置夹具设计器，支持原厂四套配置、H35 示例和 STEP / STL 导入。仅限 1.3.1 水冷版离线仿真。"),
+        description:c_str_ptr!("技术演示，仅限 XrizoHub 1.3.1 水冷版离线仿真。夹具碰撞检测仍需实测验证。即使仿真未报警，也可能发生碰撞。请勿据此进行实际加工。支持 STEP / STL 导入、卡爪开合、夹持基准面和仿真 G54 预览。"),
         r#type:c_str_ptr!("workbench"),entry_qml:c_str_ptr!("assets/main.qml"),
-        category:c_str_ptr!("仿真"),tooltip:c_str_ptr!("夹具、原厂备份与装配定位"),..AbiPluginInfo::empty()
+        category:c_str_ptr!("仿真"),tooltip:c_str_ptr!("技术演示 · 夹具碰撞检测仍需实测验证"),..AbiPluginInfo::empty()
     };
     fn create(host: HostContext) -> Self {
         Self {
