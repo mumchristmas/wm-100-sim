@@ -6,8 +6,12 @@ use crate::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::sync::OnceLock;
+#[path = "cones.rs"]
+mod cones;
 #[path = "import.rs"]
 mod importer;
+#[path = "inspect.rs"]
+mod inspect;
 #[path = "interference.rs"]
 mod interference;
 pub use importer::Viewer;
@@ -55,7 +59,8 @@ struct Scene {
 fn scene() -> &'static Scene {
     static SCENE: OnceLock<Scene> = OnceLock::new();
     SCENE.get_or_init(|| {
-        let mut data = include_bytes!(concat!(env!("WM100FX_CAD"), "/assembly.bin")).chunks_exact(4);
+        let mut data =
+            include_bytes!(concat!(env!("WM100FX_CAD"), "/assembly.bin")).chunks_exact(4);
         let mut read = || {
             data.next()
                 .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
@@ -545,6 +550,12 @@ impl Viewer {
         ))
     }
     fn act(&mut self, command: &str, v: &Value) -> ResultX<Value> {
+        if command == "placement.inspect" {
+            return inspect::inspect(self, v);
+        }
+        if command == "placement.review" {
+            return inspect::review(self, v);
+        }
         if command == "placement.pick" {
             return layers::pick(self, v);
         }

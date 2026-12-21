@@ -17,7 +17,7 @@ class Bridge:
         assert self.call('create',None,None,c.byref(self.obj))!=0
         assert self.call('create',c.byref(self.table),None,c.byref(self.obj))==0 and self.obj.value
         info=Info(c.sizeof(Info))
-        assert self.call('get_info',self.obj,c.byref(info))==0 and info.abi==3 and info.version==b'1.11.0' and info.id==b'wm_fixture_designer'
+        assert self.call('get_info',self.obj,c.byref(info))==0 and info.abi==3 and info.version==b'1.12.0' and info.id==b'wm_fixture_designer'
     def call(self,n,*args):
         return getattr(self.lib,'xrizo_plugin_'+n)(*args)
     def enable(self):

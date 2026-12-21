@@ -35,6 +35,9 @@ pub struct Viewer {
     pub(super) current: Option<Import>,
     job: Option<thread::JoinHandle<ResultX<Import>>>,
     cancel: Arc<AtomicBool>,
+    pub(super) review_job: Option<thread::JoinHandle<Result<Value, String>>>,
+    pub(super) review_cancel: Arc<AtomicBool>,
+    pub(super) inspector: Option<Box<Viewer>>,
 }
 impl Drop for Viewer {
     fn drop(&mut self) {
@@ -212,6 +215,12 @@ pub(super) fn cached(id: &str) -> ResultX<Import> {
             continue;
         }
         ensure(v["mesh"] == store::sha(&b), "网格缓存已更改，请重新导入。")?;
+        if ext == "step" {
+            let label = catalog::display_name(id, v["label"].as_str().unwrap_or(ext), false)?;
+            if let Some(m) = repaired(id, &b, &label)? {
+                return Ok(m);
+            }
+        }
         return decode(
             &b,
             id.into(),
@@ -297,6 +306,105 @@ fn convert(path: &Path, abort: &AtomicBool) -> ResultX<Import> {
     let source = dir.join(input);
     let _opened = store::open(&source)?;
 
+    let b = tessellate(&worker, &source, &dir, abort)?;
+    let imported = decode(&b, id.clone(), name)?;
+    let base = register(imported, &b, "step")?;
+    if base.closed {
+        return Ok(base);
+    }
+    if let Ok(Some(rebuilt)) = retry_mesh(&base, &src, &b, &worker, abort) {
+        return Ok(rebuilt);
+    }
+    ensure(!abort.load(Ordering::Acquire), "STEP 转换已取消")?;
+    Ok(base)
+}
+
+// A derived cache never replaces an original asset, the original STL or its pins.
+fn extra_name(key: &str, raw: &[u8]) -> String {
+    let revision = store::sha(format!("cone-1-{key}-{}", store::sha(raw)).as_bytes());
+    format!("WM100FX_{revision}.seam")
+}
+fn repaired(key: &str, raw: &[u8], label: &str) -> ResultX<Option<Import>> {
+    let path = library()?.join(extra_name(key, raw));
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let data = store::read(&path)?;
+    ensure(
+        data.len() > 64 && store::sha(&data[64..]).as_bytes() == &data[..64],
+        "修复网格的校验未通过，请重新导入原件。",
+    )?;
+    let m = decode(&data[64..], key.into(), label.into())?;
+    ensure(m.closed, "已修复的网格不闭合。")?;
+    Ok(Some(m))
+}
+
+fn retry_mesh(
+    base: &Import,
+    src: &[u8],
+    original_mesh: &[u8],
+    worker: &Path,
+    abort: &AtomicBool,
+) -> ResultX<Option<Import>> {
+    if let Some(hit) = repaired(&base.key, original_mesh, &base.name)? {
+        return Ok(Some(hit));
+    }
+    let Some(data) = cones::alternate(src) else {
+        return Ok(None);
+    };
+    ensure(!abort.load(Ordering::Acquire), "已取消")?;
+    let dir = library()?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let input = dir.join(format!("WM100FX_seam_{}_{stamp}.step", std::process::id()));
+    fs::File::create_new(&input)?;
+    let source = Temp(input);
+    fs::write(&source.0, data)?;
+    let _lock = store::open(&source.0)?;
+    let output = tessellate(worker, &source.0, &dir, abort)?;
+    let out = decode(&output, base.key.clone(), base.name.clone())?;
+    if !out.closed {
+        return Ok(None);
+    }
+    // Same Cartesian envelope to within two chord tolerances.
+    let envelope = |mesh: &Solid| {
+        let mut limits = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+        for p in &mesh.points {
+            for i in 0..3 {
+                limits[0][i] = limits[0][i].min(p[i]);
+                limits[1][i] = limits[1][i].max(p[i]);
+            }
+        }
+        limits
+    };
+    let lhs = envelope(&base.solid);
+    let rhs = envelope(&out.solid);
+    if (0..2).any(|m| (0..3).any(|k| (lhs[m][k] - rhs[m][k]).abs() > 0.061)) {
+        return Ok(None);
+    }
+    let mut cache = store::sha(&output).into_bytes();
+    cache.extend_from_slice(&output);
+    keep(&extra_name(&base.key, original_mesh), &cache)?;
+    Ok(Some(out))
+}
+
+pub(super) fn review_asset(key: &str, abort: &AtomicBool) -> ResultX<Import> {
+    let m = cached(key)?;
+    if !m.closed {
+        let (kind, src) = original(key)?;
+        if kind == "step" {
+            let (worker, _locks) = engine()?;
+            let b = store::read(&library()?.join(format!("WM100FX_{key}.stl")))?;
+            if let Some(valid) = retry_mesh(&m, &src, &b, &worker, abort)? {
+                return Ok(valid);
+            }
+        }
+    }
+    Ok(m)
+}
+
+fn tessellate(worker: &Path, source: &Path, dir: &Path, abort: &AtomicBool) -> ResultX<Vec<u8>> {
     let pid = std::process::id();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
@@ -331,9 +439,7 @@ fn convert(path: &Path, abort: &AtomicBool) -> ResultX<Import> {
         thread::sleep(Duration::from_millis(40));
     };
     ensure(ok, "无法解析该 STEP，请检查文件内容及实体。")?;
-    let b = store::read(&result.0)?;
-    let imported = decode(&b, id.clone(), name)?;
-    register(imported, &b, "step")
+    store::read(&result.0)
 }
 fn register(imported: Import, b: &[u8], ext: &str) -> ResultX<Import> {
     let dir = library()?;
@@ -362,6 +468,11 @@ fn register(imported: Import, b: &[u8], ext: &str) -> ResultX<Import> {
 }
 impl Viewer {
     pub fn stop(&mut self) {
+        self.review_cancel.store(true, Ordering::Release);
+        if let Some(job) = self.review_job.take() {
+            let _ = job.join();
+        }
+        self.inspector = None;
         self.cancel.store(true, Ordering::Release);
         if let Some(job) = self.job.take() {
             let _ = job.join();
@@ -385,7 +496,21 @@ impl Viewer {
                         original(id)?;
                         dir.join(format!("WM100FX_{id}.step"))
                     } else {
-                        self.current = Some(cached(id)?);
+                        let source = cached(id)?;
+                        if !source.closed && dir.join(format!("WM100FX_{id}.step")).is_file() {
+                            // A part from an older library may be opened before its plan.
+                            self.adding_asset = false;
+                            self.cancel = Arc::new(AtomicBool::new(false));
+                            let abort = self.cancel.clone();
+                            let key = id.to_owned();
+                            self.job = Some(
+                                thread::Builder::new()
+                                    .name("wm-check-asset".into())
+                                    .spawn(move || review_asset(&key, &abort))?,
+                            );
+                            return Ok(json!({"busy":true}));
+                        }
+                        self.current = Some(source);
                         return Ok(
                             json!({"busy":false,"file":self.current.as_ref().map(|m|m.info())}),
                         );
@@ -406,6 +531,8 @@ impl Viewer {
         if self.job.as_ref().is_some_and(|h| h.is_finished()) {
             let mut model = self.job.take().unwrap().join().map_err(|_| "解析中断")??;
             model.name = catalog::display_name(&model.key, &model.name, self.adding_asset)?;
+            self.components.borrow_mut().remove(&model.key);
+            self.gauge_cache.replace(None);
             self.current = Some(model);
         }
         Ok(json!({"busy":self.job.is_some(),"file":self.current.as_ref().map(|m|m.info())}))

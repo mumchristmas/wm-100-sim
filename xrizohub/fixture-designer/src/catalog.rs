@@ -334,28 +334,15 @@ pub(super) fn save(viewer: &Viewer, v: &Value) -> ResultX<Value> {
             .as_nanos();
         store::sha(format!("{label}-{now}").as_bytes())
     };
-    let cam = Camera::new(
-        &json!({"width":248,"height":158,"pitch":34,"yaw":121,"zoom":1.02}),
-        &pose,
-        false,
-    );
     let b = &v["config"]["blank"];
-    let blank = if b.is_object() && b["included"] != false && layers::populated(g, &v["config"]) {
-        let body = blank_geometry(b, &pose)?;
+    if b.is_object() && b["included"] != false && layers::populated(g, &v["config"]) {
         let xy = mount::stock(Some(b), pose.offset)?;
         o["g54"] = json!([mount::WCS[0] + xy[0], mount::WCS[1] + xy[1]]);
-        Some(body)
-    } else {
-        None
-    };
-    o["needsEdit"] = json!(
-        blank.is_none()
-            || pose.lo[2].abs() > 0.001
-            || !parts.closed
-            || interference::check(g, &pose, &parts)
-    );
-
-    o["thumb"] = json!(draw(g, &pose, &cam, false, &parts, blank.as_ref())?);
+    }
+    let card = inspect::describe(g, &v["config"], &parts, &pose)?;
+    for (k, value) in card.as_object().unwrap() {
+        o[k] = value.clone();
+    }
     o["id"] = json!(id);
     replace(
         &root.join(format!("WM100FX_{id}.json")),

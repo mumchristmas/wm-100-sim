@@ -124,6 +124,66 @@ Rectangle {
         work.selectKit(key)
         Qt.callLater(scrollStart)
     }
+    // Review older snapshots without modifying their saved label, config or signature.
+    property var cardCache:({})
+    property var reviewing:null
+    function cacheKey(p){return p.id + "/" + p.signature}
+    function needsReview(p) {
+        return p && !p.legacy && !p.template && !p.demo && p.cardRevision!==2
+                && (!!p.thumb || (!!p.config.blank && !!p.config.layers))
+    }
+    function withReview(p) {
+        const review=cardCache[cacheKey(p)]
+        return review && p.cardRevision!==2 ? Object.assign({},p,review) : p
+    }
+    function checkNext(){
+        if(reviewing || !bridge || waiting || blocked || tab!==0 || large.visible)return
+        const p=named.find(q=>needsReview(q))
+        if(!p)return
+        reviewing=p
+        send("placement.review",{model:p.model,key:p.key,config:p.config})
+    }
+    Timer{
+        id:reviewPoll; interval:85
+        onTriggered:if(root.reviewing)root.send("placement.review",{poll:true})
+    }
+    Timer{
+        interval:160;repeat:true
+        running:!!root.bridge && !root.reviewing && root.tab===0 && root.named.some(p=>root.needsReview(p))
+        onTriggered:root.checkNext()
+    }
+    function receiveReview(m){
+        if(!reviewing)return
+        if(m.busy){reviewPoll.restart();return}
+        const p=reviewing
+        const r=m.review || {cardRevision:2,needsEdit:true,reason:"检查失败",issue:m.error || "请检查本机元件库"}
+        cardCache[cacheKey(p)]=r
+        if(large.visible && large.item && cacheKey(large.item)===cacheKey(p)){large.item=withReview(p);large.request()}
+        reviewing=null
+        plans=plans.map(q=>cacheKey(q)===cacheKey(p)?withReview(q):q)
+        Qt.callLater(checkNext)
+    }
+    function needsWork(p){
+        return !!p.needsEdit || !p.config.blank || p.config.blank.included===false || !!p.legacy
+            || (["vise","table"].indexOf(p.model)>=0 && !(p.config.layers && p.config.layers.length))
+    }
+    function statusText(p) {
+        if(isLive(p))return useLabel
+        if(needsReview(p))return "复核中…"
+        if(needsWork(p))return p.reason || (!p.config.blank || p.config.blank.included===false?"缺少毛坯":"待装配")
+        return p.id===planKey?"有更新":p.demo?"H35 示例":p.id===recent?"已保存":"可载入"
+    }
+    function loadLabel(p){
+        if(isLive(p))return useLabel
+        if(needsReview(p))return "复核中"
+        if(!needsWork(p))return p.id===planKey?"更新载入":"载入"
+        return "载入"
+    }
+    function primaryAction(p){
+        if(isLive(p)||needsReview(p)||blocked||waiting)return
+        if(needsWork(p))edit(p,["缺少毛坯","未贴合台面"].indexOf(p.reason)>=0?1:2)
+        else ask(p)
+    }
     function ask(entry){candidate=entry;confirm.open()}
     function createFrom(card){
         if(blocked)return
@@ -174,7 +234,12 @@ Rectangle {
                 else root.cards=m.cards
             }else if(m.topic==="placement.catalog"){
                 if(m.error){root.problem=m.error;return}
-                root.plans=m.plans;root.assets=m.assets;root.skipped=m.skipped
+                root.plans=m.plans.map(p=>root.withReview(p));root.assets=m.assets;root.skipped=m.skipped
+                Qt.callLater(root.checkNext)
+            }else if(m.topic==="placement.review"){
+                root.receiveReview(m)
+            }else if(m.topic==="placement.inspect"){
+                large.receive(m)
             }else if(["placement.renameAsset","placement.deleteAsset","placement.deletePlan"].indexOf(m.topic)>=0){
                 root.writing=false
                 if(m.error){root.problem=m.error;root.refresh();return}
@@ -342,7 +407,7 @@ Rectangle {
     component PlanGrid:Grid{
         id:grid;objectName:root.expanded?"allTiles":"planGrid"
         required property var entries
-        columns:width<515?1:width<826?2:width<1130?3:4
+        columns:Math.min(Math.max(1,entries.length),width<584?1:width<896?2:width<1480?3:width<1960?4:5)
         columnSpacing:12;rowSpacing:12;Layout.fillWidth:true
         Repeater{
             model:grid.entries
@@ -352,44 +417,64 @@ Rectangle {
                 required property int index
                 readonly property var entry:modelData
                 readonly property bool current:root.isLive(entry)
-                readonly property bool draft:!!entry.needsEdit || !entry.config.blank || entry.config.blank.included===false || !!entry.legacy || (["vise","table"].indexOf(entry.model)>=0 && !(entry.config.layers && entry.config.layers.length))
+                readonly property bool draft:root.needsWork(entry)
+                readonly property bool pending:root.needsReview(entry)
                 readonly property bool updated:!current && root.planKey===entry.id
-                readonly property bool horizontal:grid.columns===1 && width>342
+                readonly property bool compact:width<340
                 width:Math.max(1,Math.floor((grid.width-grid.columnSpacing*(grid.columns-1))/grid.columns))
-                height:(horizontal?126:176)+52
-                radius:13;color:"white";border.color:current?"#3eae97":root.line
+                height:thumb.height+141
+                radius:13;color:"white";border.color:current?"#41ab98":thumbArea.containsMouse?"#82c6ba":root.line
                 Rectangle{
                     id:thumb
-                    x:10;y:10;width:tile.horizontal?Math.min(168,tile.width*.38):tile.width-20;height:tile.horizontal?107:83
-                    color:"#f1f5f8";radius:8;clip:true
-                    Image{anchors.fill:parent;source:root.photo(tile.entry);fillMode:Image.PreserveAspectFit;cache:false}
+                    x:9;y:9;width:tile.width-18
+                    height:Math.round(Math.max(172,Math.min(336,width*.63,Math.max(186,root.height-(root.restartRequired?605:550)))))
+                    color:"#f1f5f8";radius:9;clip:true
+                    Image{anchors.fill:parent;source:root.photo(tile.entry);fillMode:Image.PreserveAspectFit;cache:false;smooth:true;mipmap:true}
                     LabelText{visible:!root.photo(tile.entry);anchors.centerIn:parent;text:"STEP / STL";font.weight:Font.DemiBold}
-                    MouseArea{anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:root.edit(tile.entry,1)}
+                    Tag{
+                        x:8;y:8;text:root.statusText(tile.entry)
+                        quiet:tile.pending || (tile.draft && !tile.current)
+                        color:tile.pending?"#e3ebf1":quiet?"#fff1dc":"#d6f3e9"
+                    }
+                    Rectangle{
+                        anchors.right:parent.right;anchors.top:parent.top;anchors.margins:8
+                        height:28;width:66;radius:7;color:thumbArea.containsMouse?root.teal:"#faffffff"
+                        border.color:thumbArea.containsMouse?root.teal:"#d1e1e6"
+                        LabelText{anchors.centerIn:parent;text:"↗  放大";font.pixelSize:13;font.weight:Font.DemiBold;color:thumbArea.containsMouse?"white":root.ink}
+                    }
+                    MouseArea{
+                        id:thumbArea;objectName:"enlarge"+tile.index
+                        anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor
+                        onClicked:large.showPlan(tile.entry)
+                    }
                 }
-                Tag{
-                    x:15;y:15
-                    text:tile.current?root.useLabel:tile.updated?"有新版本":tile.draft?"待定位":tile.entry.id===root.recent?"已保存":tile.entry.source
-                    quiet:!tile.current && tile.entry.id!==root.recent
+                Heading{
+                    x:14;y:thumb.height+19;width:parent.width-28;height:23
+                    elide:Text.ElideMiddle;text:tile.entry.label;font.pixelSize:16
                 }
-                ColumnLayout{
-                    x:tile.horizontal?thumb.width+23:14;y:tile.horizontal?25:100;width:tile.width-x-12;spacing:4
-                    Heading{Layout.fillWidth:true;elide:Text.ElideMiddle;text:tile.entry.label;font.pixelSize:15}
-                    LabelText{Layout.fillWidth:true;elide:Text.ElideRight;text:root.dimensions(tile.entry)}
-                    LabelText{Layout.fillWidth:true;elide:Text.ElideRight;text:root.location(tile.entry);font.pixelSize:12}
+                LabelText{
+                    x:14;y:thumb.height+44;width:parent.width-28;height:20;elide:Text.ElideRight
+                    text:root.dimensions(tile.entry)+(tile.entry.config.layers && tile.entry.config.layers.length?"   ·   "+tile.entry.config.layers.length+" 个元件":"")
+                }
+                LabelText{
+                    x:14;y:thumb.height+65;width:parent.width-28;height:19;elide:Text.ElideRight;font.pixelSize:12
+                    text:tile.entry.issue || root.location(tile.entry)+(tile.entry.config.blank && tile.entry.config.blank.included!==false?"   ·   承托 "+Number(Number(tile.entry.config.blank.support || 0).toFixed(3))+" mm":"")
+                    color:tile.entry.issue?"#9e481e":root.muted
                 }
                 RowLayout{
-                    x:11;y:tile.height-47;width:tile.width-22;spacing:7
+                    x:10;y:tile.height-46;width:tile.width-20;spacing:tile.compact?4:7
                     Btn{
                         visible:!!tile.entry.removable;objectName:"deletePlan"+tile.index;text:"删除";link:true;danger:true
                         enabled:!root.waiting && root.backed && !tile.current && !tile.updated
-                        implicitWidth:44;onClicked:root.manage("deletePlan",tile.entry)
+                        implicitWidth:42;onClicked:root.manage("deletePlan",tile.entry)
                     }
-                    Btn{objectName:"edit"+tile.index;Layout.fillWidth:true;text:"定位";onClicked:root.edit(tile.entry,1)}
+                    Btn{objectName:"design"+tile.index;Layout.fillWidth:true;Layout.minimumWidth:44;text:"设计";enabled:!tile.pending;onClicked:root.edit(tile.entry,2)}
+                    Btn{objectName:"edit"+tile.index;Layout.fillWidth:true;Layout.minimumWidth:44;text:"定位";enabled:!tile.pending;onClicked:root.edit(tile.entry,1)}
                     Btn{
-                        objectName:"switch"+tile.index;Layout.fillWidth:true
-                        text:tile.current?root.useLabel:tile.draft?"继续设计":tile.updated?"更新挂载":"切换"
-                        primary:!tile.current;enabled:!tile.current && (tile.draft || (root.backed && !root.waiting))
-                        onClicked:tile.draft?root.edit(tile.entry,2):root.ask(tile.entry)
+                        objectName:"switch"+tile.index;Layout.fillWidth:true;Layout.preferredWidth:tile.compact?73:102;Layout.minimumWidth:64
+                        text:root.loadLabel(tile.entry)
+                        primary:!tile.current;enabled:!tile.current && !tile.draft && !tile.pending && !root.blocked && root.backed && !root.waiting
+                        onClicked:root.primaryAction(tile.entry)
                     }
                 }
             }
@@ -440,7 +525,7 @@ Rectangle {
                                     required property int index
                                     objectName:"oem"+index;hoverEnabled:true
                                     Layout.fillWidth:true;Layout.preferredWidth:100;Layout.minimumWidth:0
-                                    implicitHeight:oemGrid.columns===2?107:Math.min(178,Math.max(127,oemGrid.width*.162))
+                                    implicitHeight:oemGrid.columns===2?107:Math.min(178,Math.max(104,root.height-(root.restartRequired?618:565)),Math.max(127,oemGrid.width*.162))
                                     background:Rectangle{radius:10;color:"#f1f5f8";border.color:block.hovered?root.teal:"#e9eff2"}
                                     contentItem:Item{
                                         Image{anchors.fill:parent;anchors.bottomMargin:30;anchors.topMargin:1;source:block.modelData.image;fillMode:Image.PreserveAspectFit;cache:false}
@@ -471,7 +556,7 @@ Rectangle {
                     Heading{text:"我的方案"}
                     Tag{quiet:true;text:String(root.named.length)}
                     Item{Layout.fillWidth:true}
-                    Btn{objectName:"refresh";visible:root.width>=430;link:true;text:"刷新";onClicked:root.refresh()}
+                    Btn{objectName:"refresh";visible:root.width>=430;link:true;text:"刷新";onClicked:{root.cardCache=({});root.refresh()}}
                     Btn{objectName:"newPlan";text:"＋ 新建设计";primary:true;onClicked:root.createFrom({id:"table",title:""})}
                 }
                 LabelText{
@@ -491,6 +576,153 @@ Rectangle {
             Position{
                 id:work;objectName:"work";visible:root.tab!==0;Layout.fillWidth:true;Layout.minimumWidth:0
                 controller:root;host:root.bridge;available:page.availableHeight
+            }
+        }
+    }
+
+    Basic.Popup{
+        id:large;objectName:"previewDialog";parent:Overlay.overlay;anchors.centerIn:parent
+        modal:true;focus:true;padding:root.width<500?10:16
+        width:Math.max(230,root.width-(root.width<650?14:60))
+        height:Math.max(240,root.height-(root.height<540?14:46))
+        background:Rectangle{color:"white";radius:15;border.color:root.line}
+        property var item:null
+        property string frame:""
+        property var front:null
+        onFrameChanged:{
+            if(!frame)return
+            const next=front===firstFrame?secondFrame:firstFrame
+            next.source=frame
+            if(next.status===Image.Ready)front=next
+        }
+        property string error:""
+        property bool withStock:true
+        property bool panMode:false
+        property real yaw:121
+        property real pitch:32
+        property real factor:1
+        property real panX:0
+        property real panY:0
+        property int sequence:0
+        property bool sending:false
+        property bool queued:false
+        readonly property bool narrow:width<560
+        readonly property bool hasStock:!!item && !!item.config.blank && item.config.blank.included!==false
+        function showPlan(p){
+            item=p;frame=root.photo(p);error="";withStock=true;panMode=false
+            open();reset()
+        }
+        function reset(){
+            yaw=121;pitch=32;factor=1;panX=0;panY=0;request()
+        }
+        function zoom(f,x,y){
+            const prev=factor
+            factor=Math.min(6,Math.max(.4,prev*f))
+            panX=x-(x-panX)*factor/prev;panY=y-(y-panY)*factor/prev
+            if(factor<=1.01){panX=0;panY=0}
+            request()
+        }
+        function request(){
+            if(visible && item && !item.legacy){queued=true;if(!renderTick.running && !sending)renderTick.start()}
+        }
+        function render(){
+            if(!visible || !item || sending)return
+            queued=false;sending=true
+            const s=Math.min(1,2160/bigCanvas.width,900/bigCanvas.height)
+            root.send("placement.inspect",{model:item.model,key:item.key,config:item.config,seq:++sequence,
+                width:Math.round(bigCanvas.width*s),height:Math.round(bigCanvas.height*s),
+                yaw:yaw,pitch:pitch,zoom:factor,panX:panX,panY:panY,showBlank:withStock,
+                fast:dragArea.pressed || settling.running})
+        }
+        function receive(m){
+            if(!visible || m.released || m.seq!==sequence)return
+            sending=false;error=m.error||""
+            if(m.png)frame=m.png
+            if(queued)request()
+        }
+        onClosed:{
+            renderTick.stop();settling.stop();queued=false;sending=false;sequence++
+            frame="";front=null;firstFrame.source="";secondFrame.source="";item=null;root.send("placement.inspect",{release:true})
+        }
+        Timer{id:renderTick;interval:17;onTriggered:large.render()}
+        Timer{id:settling;interval:130;onTriggered:large.request()}
+        contentItem:ColumnLayout{
+            spacing:9
+            RowLayout{
+                Layout.fillWidth:true
+                ColumnLayout{
+                    Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
+                    Heading{Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideMiddle;text:large.item?large.item.label:""}
+                    LabelText{Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight;visible:large.height>404
+                        text:large.item?root.dimensions(large.item)+"   ·   "+root.location(large.item):""}
+                }
+                Btn{visible:large.hasStock && !large.narrow;objectName:"toggleStock";text:large.withStock?"隐藏毛坯":"显示毛坯";onClicked:{large.withStock=!large.withStock;large.request()}}
+                Btn{objectName:"closePreview";text:"关闭";onClicked:large.close()}
+            }
+            Rectangle{
+                id:bigCanvas;objectName:"bigCanvas";Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumWidth:0;Layout.minimumHeight:74
+                color:"#f1f5f8";radius:10;clip:true
+                onWidthChanged:large.request()
+                onHeightChanged:large.request()
+                Image{
+                    id:firstFrame;visible:large.front===firstFrame;anchors.fill:parent;cache:false
+                    fillMode:Image.PreserveAspectFit;smooth:true;asynchronous:false
+                    onStatusChanged:if(status===Image.Ready && large.visible)large.front=firstFrame
+                }
+                Image{
+                    id:secondFrame;visible:large.front===secondFrame;anchors.fill:parent;cache:false
+                    fillMode:Image.PreserveAspectFit;smooth:true;asynchronous:false
+                    onStatusChanged:if(status===Image.Ready && large.visible)large.front=secondFrame
+                }
+                MouseArea{
+                    id:dragArea;objectName:"previewCamera";anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton
+                    cursorShape:pressed?Qt.ClosedHandCursor:Qt.OpenHandCursor
+                    property real lastX:0
+                    property real lastY:0
+                    property bool moving:false
+                    onPressed:function(m){lastX=m.x;lastY=m.y;moving=large.panMode||m.button===Qt.RightButton}
+                    onPositionChanged:function(m){
+                        if(!pressed)return
+                        const dx=m.x-lastX,dy=m.y-lastY
+                        lastX=m.x;lastY=m.y
+                        if(moving){large.panX=Math.max(-3,Math.min(3,large.panX+dx/width));large.panY=Math.max(-3,Math.min(3,large.panY+dy/height))}
+                        else{large.yaw=(large.yaw+dx*.47)%360;large.pitch=Math.min(90,Math.max(-85,large.pitch+dy*.45))}
+                        large.request()
+                    }
+                    onWheel:function(w){settling.restart();large.zoom(Math.pow(1.16,w.angleDelta.y/120),w.x/width-.5,w.y/height-.5);w.accepted=true}
+                    onReleased:large.request()
+                    onCanceled:large.request()
+                    onDoubleClicked:large.reset()
+                }
+                LabelText{
+                    anchors.left:parent.left;anchors.leftMargin:12;anchors.bottom:parent.bottom;anchors.bottomMargin:10
+                    visible:parent.width>820;text:"拖动旋转   ·   右键平移   ·   滚轮缩放   ·   双击复位"
+                }
+                RowLayout{
+                    spacing:5;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:9
+                    Btn{objectName:"previewPan";implicitWidth:54;text:large.panMode?"平移":"旋转";onClicked:large.panMode=!large.panMode}
+                    Btn{implicitWidth:35;text:"−";onClicked:large.zoom(1/1.24,0,0)}
+                    Btn{implicitWidth:62;text:Math.round(large.factor*100)+"%";onClicked:large.reset()}
+                    Btn{objectName:"previewPlus";implicitWidth:35;text:"＋";onClicked:large.zoom(1.24,0,0)}
+                    Btn{visible:parent.parent.width>=360;text:"复位";onClicked:large.reset()}
+                }
+            }
+            LabelText{
+                Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight;color:"#a34821"
+                text:large.error || (large.item && large.item.issue || "");visible:!!text
+            }
+            RowLayout{
+                Layout.fillWidth:true;spacing:6
+                Tag{visible:!large.narrow;text:large.item?root.statusText(large.item):""}
+                Btn{visible:large.hasStock && large.narrow;implicitWidth:60;text:large.withStock?"隐藏坯":"显示坯";onClicked:{large.withStock=!large.withStock;large.request()}}
+                Item{Layout.fillWidth:true;Layout.minimumWidth:0}
+                Btn{text:"设计";implicitWidth:large.narrow?48:76;onClicked:{const p=large.item;large.close();root.edit(p,2)}}
+                Btn{text:"定位";implicitWidth:large.narrow?48:76;onClicked:{const p=large.item;large.close();root.edit(p,1)}}
+                Btn{
+                    objectName:"previewLoad";text:large.item?root.loadLabel(large.item):"载入";primary:true
+                    enabled:!!large.item && root.backed && !root.isLive(large.item) && !root.needsReview(large.item) && !root.waiting && !large.error
+                    onClicked:{const p=large.item;large.close();root.primaryAction(p)}
+                }
             }
         }
     }
@@ -516,7 +748,7 @@ Rectangle {
             }
             LabelText{
                 Layout.fillWidth:true;wrapMode:Text.Wrap
-                text:root.fromPreset==="table"?"给方案取个名字，然后从固定的 C 转盘和球规开始搭建。":root.fromPreset?"输入方案名称。创建后进入设计器，可按毛坯调整开口，原厂配置保持不变。":work.bare || !work.hasStock || work.hit || work.notSolid || Math.abs(work.clearance)>.001 ? "将作为待定位方案保存。装入毛坯、底面贴合且夹具检查通过后才能切换。" : "保留装配、夹具姿态和毛坯位置。保存后可在「夹具方案」里切换。"
+                text:root.fromPreset==="table"?"给方案取个名字，然后从固定的 C 转盘和球规开始搭建。":root.fromPreset?"输入方案名称。创建后进入设计器，可按毛坯调整开口，原厂配置保持不变。":work.bare || !work.hasStock || work.hit || work.notSolid || Math.abs(work.clearance)>.001 ? "将保留当前装配。方案卡片会列出载入前需要处理的问题。" : "保留装配、夹具姿态和毛坯位置。保存后可在「夹具方案」里载入。"
             }
             RowLayout{
                 Layout.fillWidth:true;spacing:4

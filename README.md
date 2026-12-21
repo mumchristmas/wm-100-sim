@@ -6,12 +6,14 @@
 | --- | --- |
 | 通用建模与仿真 | [STEP 与装配映射](cad/) · [运动学数据](data/) · [坐标约定](docs/coordinates.md) |
 | Autodesk Fusion · 毫米制三轴与 A/C 分度（3+2） | [V06.2.1-1216 套件](https://github.com/mumchristmas/wm-100-sim/releases/download/V06.2.1-1216/WM-100-V06.2.1-1216.zip) · [单独下载 CPS](https://github.com/mumchristmas/wm-100-sim/releases/download/V06.2.1-1216/XM100-V06-AC-INDEX.cps) · [安装与对位](docs/install.md) |
-| XrizoHub · 离线装夹仿真 | [fixture-v1.11.0 预发布版](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-v1.11.0) · [安装与恢复](xrizohub/fixture-designer/) |
+| XrizoHub · 离线装夹仿真 | [fixture-v1.12.0 预发布版](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-v1.12.0) · [安装与恢复](xrizohub/fixture-designer/) |
 
 > [!WARNING]
-> **请更新后处理器并重新生成 NC。** V06-1215、V06.1-1216 的常规 NC 缺少自动换刀后的对刀指令。V06.2-1216 已恢复自动对刀，但手动「测量刀具」仍可能只在仿真中出现。V06.2.1-1216 统一了自动与手动对刀。已导入 V06.1-1216 机床的用户只需[替换 CPS 并复核输出](docs/install.md#更新后处理器)。
+> **请更新后处理器并重新生成 NC。** V06-1215、V06.1-1216 的常规 NC 缺少自动换刀后的对刀指令。V06.2-1216 已恢复自动对刀，但手动「测量刀具」仍可能只在仿真中出现。V06.2.1-1216 统一了自动与手动对刀。仅更新对刀逻辑时，已导入 V06.1-1216 机床的用户只需[替换 CPS 并复核输出](docs/install.md#更新后处理器)。
 
 ## CAD 与独立仿真
+
+仓库中的整机 STEP、转台 STEP 和机床 F3D 已修正[校准球规的安装位置](docs/coordinates.md#固定校准球规)。V06.2.1-1216 发布包保留原模型。需要修正时，请使用下方仓库文件并[重新导入机床](docs/install.md#校准球规模型更新)。
 
 | 用途 | 文件与基准 |
 | --- | --- |
@@ -27,11 +29,11 @@
 
 ## XrizoHub 夹具定位
 
-在 XrizoHub 中选择钳口、导入 STEP 或 STL 夹具、调整毛坯位置并预览仿真 G54。插件采用 Rust 和 QML，通过 XrizoHub 插件接口加载。STEP 导入依赖本机 Hub 的转换组件。
+在 XrizoHub 中选择钳口、导入 STEP 或 STL 夹具、调整毛坯位置并预览仿真 G54。可放大预览方案、隐藏毛坯并定位未闭合的网格。插件采用 Rust 和 QML，通过 XrizoHub 插件接口加载。STEP 导入依赖本机 Hub 的转换组件。
 
-预发布版未签名，仅支持 Windows x64 默认路径安装的 XrizoHub 1.3.1 水冷版。使用前断开机床网络和 USB。切换方案会修改本机仿真模型与配置，升级或卸载前请先恢复原厂文件。
+预发布版未签名，仅支持 Windows x64 默认路径安装的 XrizoHub 1.3.1 水冷版。使用前断开机床网络和 USB。载入方案会修改本机仿真模型与配置，升级或卸载前请先恢复原厂文件。
 
-[下载 .xrext](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-v1.11.0/wm_fixture_designer-win32-x64-1.11.0.xrext) · [安装、恢复与源码构建](xrizohub/fixture-designer/)
+[下载 .xrext](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-v1.12.0/wm_fixture_designer-win32-x64-1.12.0.xrext) · [安装、恢复与源码构建](xrizohub/fixture-designer/)
 
 ## Autodesk Fusion 适配
 

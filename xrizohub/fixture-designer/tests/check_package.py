@@ -37,6 +37,11 @@ def check_views(bridge):
         assert result["topic"] == "placement.preview" and result["model"] == model
         return result
 
+    first = dict(model="thin", config=basic, width=650, height=385)
+    full = bridge.send("placement.inspect", json.dumps(first))["png"]
+    zoom = bridge.send("placement.inspect", json.dumps(dict(first, zoom=1.7, pitch=23)))["png"]
+    assert full.startswith("data:image/png;base64,") and full != zoom
+    assert bridge.send("placement.inspect", '{"release":true}')["released"]
     cards = bridge.send("placement.cards")["cards"]
     assert [c["id"] for c in cards] == ["small", "large", "small_v", "big_v", "upper", "case35", "vise", "table"]
     for card in cards:

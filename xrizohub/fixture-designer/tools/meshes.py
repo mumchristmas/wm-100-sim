@@ -5,6 +5,11 @@ from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
+from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+from OCP.BRepGProp import BRepGProp
+from OCP.GProp import GProp_GProps
+from OCP.GeomAbs import GeomAbs_Plane, GeomAbs_Sphere
 from OCP.BRep import BRep_Tool
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -39,6 +44,41 @@ def normals(t):
     return np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
 
 
+def gauge_center(table, gauge):
+    """Return the reference sphere only after verifying the two bearing faces."""
+    def area(face):
+        p = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(face, p)
+        return p.Mass()
+
+    def bearing(solid, nominal):
+        found = []
+        for item in parts(solid, TopAbs_FACE):
+            face = TopoDS.Face_s(item)
+            surface = BRepAdaptor_Surface(face)
+            if surface.GetType() == GeomAbs_Plane and abs(area(face) - nominal) < 0.001:
+                found.append(face)
+        if len(found) != 1:
+            raise ValueError("Cannot identify the WM-100 bearing face")
+        return found[0]
+
+    # Minimum solid distance can be zero from contact with just one slot wall.
+    deck = bearing(table, 17190.926)
+    foot = bearing(gauge, 256.991149)
+    common = BRepAlgoAPI_Common(deck, foot)
+    if not common.IsDone() or abs(area(common.Shape()) - 249.867963) > 0.001:
+        raise ValueError("The gauge shoulder must sit flat on the C table")
+    balls = []
+    for item in parts(gauge, TopAbs_FACE):
+        surface = BRepAdaptor_Surface(TopoDS.Face_s(item))
+        if surface.GetType() == GeomAbs_Sphere:
+            ball = surface.Sphere()
+            balls.append([*ball.Location().Coord(), ball.Radius()])
+    if len(balls) != 1 or not np.allclose(balls[0], [57.2, 17.95, 16.1, 4.0], rtol=0, atol=1.e-6):
+        raise ValueError("Expected a centred WM-100 gauge in the C-table frame")
+    return np.round(balls[0][:3], 8).tolist()
+
+
 def preview(out, data):
     # Group and material IDs are consumed by src/preview.rs and src/stack.rs.
     vise = [2, 3, 4, 5, 6, 5, 6]
@@ -49,7 +89,8 @@ def preview(out, data):
         (21, "flat_small", [6]), (22, "flat_large", [6]), (23, "round", [6]),
         (24, "insert", [8]), (25, "h35", [9]),
     ]
-    buf = bytearray(struct.pack("<3f", 57.4, 17.95, 17.034))  # fixed gauge centre
+    center = gauge_center(read(data["C_Table"])[0], read(data["Gauge"])[0])
+    buf = bytearray(struct.pack("<3f", *center))
     for idx, key, roles in models:
         for solid, role in zip(read(data[key]), roles, strict=True):
             t = triangles(solid, 0.03, 0.18).round(7).astype("<f4").astype(float)
@@ -57,7 +98,7 @@ def preview(out, data):
             xyz, ids = np.unique(t.reshape(-1, 3).astype("<f4"), axis=0, return_inverse=True)
             buf += struct.pack("<IIII", idx, role, len(xyz), len(t))
             buf += xyz.tobytes() + ids.astype("<u4").tobytes()
-    if sha256(buf).hexdigest() != "9b412c66972aaf657b39ea2829d66a90aa4688d189a2d84a36da8095a25fc74d":
+    if sha256(buf).hexdigest() != "878341516dcbcf9ba8371f6594fb05be5e49e377d65cf7ba64e0ad4304980805":
         raise ValueError("Unexpected preview geometry. Check the STEP masters and CAD dependencies.")
     (out / "assembly.bin").write_bytes(buf)
 

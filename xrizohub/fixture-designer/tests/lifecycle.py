@@ -26,7 +26,7 @@ def run(t):
     local=t/'Local/WM100-HubBackups/WaterCooling/1.3.1'/('WM100FX_'+folder)
     bak=local/'Original'
     journal=v/'active.txt'
-    bin=t/'Documents/XrizoHub/Extensions/wm_fixture_designer-1.11.0/bin/win32-x64'
+    bin=t/'Documents/XrizoHub/Extensions/wm_fixture_designer-1.12.0/bin/win32-x64'
     bin.mkdir(parents=True)
     helper=bin/'WM100FX-Guard.exe'
     dll=b/'wm_fixture_designer.dll'

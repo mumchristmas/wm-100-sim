@@ -46,7 +46,7 @@ impl XrizoPlugin for Fixture {
     fn activate(&mut self) -> i32 {
         if !self.session.active {
             self.host
-                .log(LogLevel::Info, "WM100FX 1.11.0 Rust panel ready");
+                .log(LogLevel::Info, concat!("WM100FX ", env!("CARGO_PKG_VERSION"), " Rust panel ready"));
             self.session.activate();
         }
         XRIZO_OK
@@ -101,9 +101,10 @@ impl XrizoPlugin for Fixture {
                 return XRIZO_OK;
             }
             "placement.pick" | "placement.import" | "placement.poll" | "placement.reopen"
-            | "placement.preview" | "placement.savePlan" | "placement.cards"
-            | "placement.catalog" | "placement.open" | "placement.export" | "placement.plan"
-            | "placement.faces" | "placement.read" | "placement.save" => {
+            | "placement.review" | "placement.inspect" | "placement.preview"
+            | "placement.savePlan" | "placement.cards" | "placement.catalog" | "placement.open"
+            | "placement.export" | "placement.plan" | "placement.faces" | "placement.read"
+            | "placement.save" => {
                 self.host
                     .post_message_to_ui(self.viewer.invoke(command, payload));
                 return XRIZO_OK;

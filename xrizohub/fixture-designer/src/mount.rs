@@ -188,6 +188,25 @@ pub fn label(id: &str) -> ResultX<String> {
         "毛坯与仿真 G54 偏移 X {x:+.3}，Y {y:+.3} mm，承托 {z:.3} mm"
     ))
 }
+// Pre-seating bundles are content addressed. Correct only the known built-in
+// mesh at read time so old IDs, G54, the user's parts and backups stay valid.
+fn mounted_gauge(input: &[u8]) -> Vec<u8> {
+    let mut data = input.to_vec();
+    if sha(input) == "ff931b3f2c65c125fb3cbca63e96c8afef8dbd5c6a162ad1b9bb3a7dd923d584" {
+        // Table (-0.200, 0, -0.934) maps to simulator (0, +0.200, -0.934).
+        for triangle in data[84..].chunks_exact_mut(50) {
+            for vertex in triangle[12..48].chunks_exact_mut(12) {
+                for (axis, delta) in [(4, 0.200_f64), (8, -0.934_f64)] {
+                    let component = &mut vertex[axis..axis + 4];
+                    let old = f32::from_le_bytes(component[..].try_into().unwrap());
+                    component.copy_from_slice(&((old as f64 + delta) as f32).to_le_bytes());
+                }
+            }
+        }
+    }
+    data
+}
+
 pub fn materialize(id: &str, orig: &std::path::Path) -> ResultX<Set> {
     let (b, offset, height, xy) = assembly(id)?;
     let end = offset + u32::from_le_bytes(b[12..16].try_into()?) as usize;
@@ -196,6 +215,7 @@ pub fn materialize(id: &str, orig: &std::path::Path) -> ResultX<Set> {
     let gauge = &b[end..];
     validate(base)?;
     validate(gauge)?;
+    let gauge = mounted_gauge(gauge);
     let mut out = Set::new();
     for dir in DIRS {
         for stem in FILES {

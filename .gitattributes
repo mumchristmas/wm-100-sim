@@ -1,8 +1,10 @@
 # Preserve exact export bytes and SHA-256 on every platform.
 /cad/*.step -text
+/cad/jaws/*.step binary
 /fusion/machine/*.f3d binary
 /fusion/fixtures/*.f3d binary
 /fusion/post/*.cps -text
+/xrizohub/fixture-designer/** text=auto eol=lf
 
 *.md text eol=lf
 *.json text eol=lf
