@@ -1,0 +1,1536 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs as Dialogs
+import QtQuick.Controls.Basic as Basic
+import QtQuick.Layouts
+import "Placement.js" as Placement
+
+Item {
+    id: bench
+    property var host
+    required property var controller
+    property bool loadingFile: false
+    property var imported:null
+    property var pending:null
+    property bool invalid:false
+    property bool exploded:false
+    readonly property bool designing:controller.tab===2
+    readonly property var kit:controller.card(kind)
+    readonly property bool bare:!pieces.length && (kind==="table" || kind==="vise")
+    readonly property bool hasStock:!bare && !!pose.blank && pose.blank.included!==false
+    readonly property bool notSolid:!!frame && frame.closed===false
+    readonly property bool canSave:ready && !!frame && !invalid && !loadingFile && !over
+    readonly property string title:selectedPiece?displayLabel(selectedPiece):pieces.length && picked==="table"?"组合夹具 · "+pieces.length+" 件":kit?kit.title:kind==="thin"?"小方钳口 · 30 mm":kind==="h35"?"H35 示例":"夹具"
+    property var importQueue:[]
+    property string picked:"table"
+    property bool details:false
+    readonly property var pieces:pose.layers||[]
+    readonly property bool factoryVise:!!kit && kind!=="table"
+    readonly property bool jaws:factoryVise && kind!=="vise"
+    readonly property bool editingVise:factoryVise && picked==="vise"
+    readonly property var selectedPiece:pieces.find(p=>p.id===picked)||null
+    readonly property var selectedInfo:partInfo(picked)
+    readonly property bool manipulating:designing && !!selectedPiece && !!selectedInfo
+    readonly property var paints:["#00897e","#c77123","#6668bd","#749e23","#2784aa","#b55679"]
+    function partInfo(id){return frame && frame.layers?frame.layers.find(p=>p.id===id)||null:null}
+    function displayLabel(item){
+        if(!item)return ""
+        const a=controller.assets.find(x=>x.key===item.key)
+        return String((a?a.label:item.label)||"元件").replace(/\.(step|stp|stl)$/i,"")
+    }
+    function selectPart(id){
+        picked=id;details=false
+    }
+    function uniqueId(){
+        let i=1
+        while(pieces.some(p=>p.id==="p"+i))i++
+        return "p"+i
+    }
+    function part(file,parent){
+        return {id:uniqueId(),label:file.label,key:file.key,on:parent,x:0,y:0,z:0,rx:0,ry:0,rz:0,normal:"+Z",origin:false}
+    }
+    function addPart(file){
+        if(pieces.length>=64){issue="每套方案最多添加 64 个导入件。";return}
+        if(!kit){issue="请从裸转盘或官方虎钳开始。";return}
+        const item=part(file,selectedPiece?picked:editingVise?"vise":"table")
+        const patch={layers:pieces.concat([item])}
+        if(!jaws && !pieces.length && !hasStock)
+            patch.blank={mode:"fixture",round:false,w:50,d:50,h:35,support:21,x:0,y:0,included:false}
+        change(patch,false)
+        selectPart(item.id)
+        if(exploded)exploded=false
+    }
+    function duplicatePart(){
+        if(!selectedPiece || pieces.length>=64)return
+        const p=Object.assign({},selectedPiece,{id:uniqueId()})
+        p.x+=Math.round((selectedInfo?selectedInfo.size[0]+4:28)*1000)/1000
+        change({layers:pieces.concat([p])},false);selectPart(p.id)
+    }
+    function patchPart(id,patch,dragging){
+        if(!pieces.some(p=>p.id===id))return
+        const list=pieces.map(p=>p.id===id?Object.assign({},p,patch):p)
+        const updated={layers:list}
+        // Freeze an automatic assembly datum while moving one child.
+        if(!pose.datum && frame)updated.datum=frame.datum
+        change(updated,!!dragging)
+    }
+    function detach(p){
+        const info=partInfo(p.id)
+        return Object.assign({},p,{on:"table",x:info?info.center[0]:0,y:info?info.center[1]:0,
+            z:info?info.bottom:0,rz:info?info.yaw:p.rz,origin:false})
+    }
+    function removePart(id){
+        // Keep each detached child in place when its direct support disappears.
+        const list=pieces.filter(p=>p.id!==id).map(p=>p.on===id?detach(p):p)
+        change({layers:list},false)
+        if(id===picked)selectPart(list.length?list[list.length-1].id:factoryVise?"vise":"table")
+        if(!list.length && !jaws)mode=0
+    }
+    function supports(id){
+        let excluded=[id]
+        for(let a of pieces)if(excluded.indexOf(a.on)>=0)excluded.push(a.id)
+        let list=[{id:"table",title:"C 转盘"}]
+        if(factoryVise)list.push({id:"vise",title:"官方虎钳"})
+        for(let i=0;i<pieces.length;++i)if(excluded.indexOf(pieces[i].id)<0)
+            list.push({id:pieces[i].id,title:(i+1)+" · "+displayLabel(pieces[i])})
+        return list
+    }
+    function restOn(id,target){
+        if(!supports(id).some(p=>p.id===target)){notify("请拖到转盘或其他支承件上。");return}
+        let list=pieces.map(p=>p.id===id?Object.assign({},p,{on:target,origin:false,x:0,y:0,z:0}):p)
+        let result=[],known=["table","vise"]
+        while(list.length){
+            const i=list.findIndex(p=>known.indexOf(p.on)>=0)
+            if(i<0){notify("不能将底件放在它自己的上层。");return}
+            result.push(list[i]);known.push(list[i].id);list.splice(i,1)
+        }
+        change({layers:result},false);selectPart(id)
+    }
+    function placeStock(){
+        if(!hasStock){
+            const top=selectedInfo?selectedInfo.top:frame?frame.bounds[1][2]:21
+            editStock({included:true,support:jaws?kit.z:Math.max(0,Math.min(150,Math.round(top*1000)/1000))},false)
+        }else editStock({included:false},false)
+    }
+    function clearAll(){
+        snapshot();resetPreview();kind="table";pose=initial();selectPart("table")
+        mode=0;faces=[];issue="";exploded=false;camera(0)
+    }
+    function loadPath(url){loadPaths([url])}
+    function loadPaths(urls) {
+        if(loadingFile || !urls || !urls.length)return
+        importQueue=Array.from(urls).map(u=>String(u))
+        if(importQueue.length+pieces.length>64){importQueue=[];issue="每套方案最多添加 64 个导入件。";return}
+        nextFile()
+    }
+    function nextFile(){
+        const path=importQueue[0]
+        importQueue=importQueue.slice(1)
+        issue="";note="";pending=null;loadingFile=true
+        request("import",{path:path})
+    }
+    function addAsset(a){
+        if(!a || loadingFile)return
+        pending=null;importQueue=[];loadingFile=true;issue="";note=""
+        request("open",{key:a.key,legacy:!!a.legacy})
+    }
+    function pickFile(){filePicker.open()}
+    function openPlan(p) {
+        if(loadingFile)return
+        if(p.model==="step"){
+            pending=p;loadingFile=true;issue="";note=""
+            request("open",{key:p.key,legacy:!!p.legacy})
+        }else{
+            controller.editing=p
+            selectKit(p.model,p.config)
+        }
+    }
+    function importReply(m) {
+        loadingFile=!!m.busy
+        if(m.error){issue=m.error;loadingFile=false;pending=null;importQueue=[];return}
+        if(loadingFile || !m.file)return
+        imported=m.file
+        const item=pending;pending=null
+        if(item){
+            // Upgrade a legacy single STEP in memory; no disk write until Save.
+            controller.editing=item
+            const c=Object.assign({},item.config)
+            const p=part(imported,"table")
+            if(c.datum){p.origin=true;c.datum=[c.datum[0],c.datum[1],c.datum[2]-21]}
+            else{p.normal=c.normal;p.rz=c.rotation;c.normal="+Z";c.rotation=0;c.datum=[0,0,-21]}
+            c.layers=[p]
+            if(!c.blank)c.blank={mode:"center",round:false,w:50,d:50,h:35,support:20.99,x:0,y:0,included:false}
+            selectKit("table",c)
+        }else addPart(imported)
+        if(importQueue.length)nextFile()
+        else controller.refresh()
+    }
+    Timer {
+        interval:180; running:bench.loadingFile; repeat:true
+        onTriggered:bench.request("poll",{})
+    }
+    Dialogs.FileDialog {
+        id:filePicker
+        fileMode:Dialogs.FileDialog.OpenFiles
+        title:"添加 STEP 或 STL 装配层"
+        nameFilters:["夹具模型 (*.step *.stp *.STEP *.STP *.stl *.STL)","所有文件 (*)"]
+        onAccepted:bench.loadPaths(selectedFiles)
+    }
+    DropArea {
+        enabled:bench.designing && !bench.loadingFile
+        anchors.fill:parent
+        z:50
+        onDropped:function(drop){ if(drop.hasUrls && drop.urls.length>0){bench.loadPaths(drop.urls);drop.acceptProposedAction()} }
+        Rectangle {
+            visible:parent.containsDrag
+            anchors.fill:parent
+            color:"#e6f8f2";opacity:.95
+            border.color:bench.teal;radius:12
+            Caption { anchors.centerIn:parent;text:"松开以导入 STEP / STL";font.pixelSize:18;color:bench.teal }
+        }
+    }
+    // One source of truth for the drag view, the 3D solid, the draft and G54.
+    readonly property bool placing: !designing && mode===4
+    property bool stock3d: false
+    property bool magnet: true
+    property real stockZoom: 1.03
+    readonly property var neutral: ({mode:kind==="step"?"center":"fixture",x:0,y:0,round:kit?kit.round:false,w:jaws?kit.span:kind==="step" || pieces.length?50:30,d:kit && kit.round?kit.span:50,h:kind==="h35"||kind==="case35"?20:35,support:kit?kit.z:kind==="h35"?56:20.99,included:!bare})
+    readonly property var blank: pose.blank || neutral
+    readonly property real ox: blank.mode==="fixture" && frame ? frame.delta[0] : blank.mode==="manual" ? blank.x : 0
+    readonly property real oy: blank.mode==="fixture" && frame ? frame.delta[1] : blank.mode==="manual" ? blank.y : 0
+    readonly property real rx: frame ? frame.residual[0] : 0
+    readonly property real ry: frame ? frame.residual[1] : 0
+    readonly property real wx: (frame ? frame.wcs[0] : 0)+ox
+    readonly property real wy: (frame ? frame.wcs[1] : 0)+oy
+    readonly property bool over: Math.pow(rx+ox,2)+Math.pow(ry+oy,2)>78*78 || wx < -147 || wx > 9 || wy < -191 || wy > 9
+    readonly property string stockSize: (blank.round?"圆坯   Ø"+blank.w:"方坯   "+blank.w+" × "+blank.d)+" × "+blank.h+" mm"
+    readonly property string stockWcs: "X  "+wx.toFixed(3)+"     Y  "+wy.toFixed(3)
+    readonly property var resolved: Object.assign({},blank,{x:ox,y:oy})
+    function editStock(fields,drag) {
+        const b=Object.assign({},blank,fields)
+        if(b.round)b.d=b.w
+        change({blank:b},drag)
+    }
+    function moveStock(x,y,drag) {
+        if(!drag && (Math.abs(x)>80 || Math.abs(y)>80)) {notify("毛坯中心超出台面，请减小偏移。");return}
+        if(drag && stock3d && (Math.pow(x+rx,2)+Math.pow(y+ry,2)>78*78 || frame.wcs[0]+x>9 || frame.wcs[1]+y>9)) return
+        editStock({mode:"manual",x:Math.max(-80, Math.min(80,x)),y:Math.max(-80,Math.min(80,y))},drag)
+        if(over && stock3d)viewStock(false)
+    }
+    function locateStock(i,drag) {
+        editStock({mode:i===1?"fixture":"center",x:0,y:0},drag)
+    }
+    function startStock() {
+        stock3d=false; stockZoom=1.03; mode=4
+        if(ready && !hasStock)placeStock()
+        schedule(false)
+    }
+    function viewStock(three) {
+        stock3d=three
+        if(three) { yaw=122; pitch=40; viewId=-1; zoom=Math.max(.38,Math.min(1,109/(blank.h+blank.support))) }
+        schedule(false)
+    }
+    function zoomStock(f) {
+        if(stock3d){zoomBy(f);return}
+        stockZoom=Math.max(.52,Math.min(3.5,stockZoom*f));schedule(true)
+    }
+    property real available: 600
+    readonly property bool narrow: width < 700
+    readonly property int cardHeight: narrow ? 0 : Math.max(designing?480:444, Math.min(820, available-134))
+    implicitHeight: body.implicitHeight
+    readonly property color ink: "#192f3b"
+    readonly property color muted: "#566e7e"
+    readonly property color teal: "#006f67"
+    readonly property color line: "#d8e2e7"
+    readonly property var axesColor: ["#d54743","#108459","#2373c1"]
+    property string kind: "small"
+    property int mode: 0
+    property bool ready: false
+    property var pose: initial()
+    property var history: []
+    property var future: []
+    property var frame: null
+    property var faces: []
+    property string issue: ""
+    property string note: ""
+    property string lastSaved: ""
+    readonly property bool saved: lastSaved === JSON.stringify(pose)
+    readonly property bool hit: frame && frame.collision ? true : false
+    readonly property real clearance: frame ? frame.bounds[0][2] : 0
+    readonly property string align: pose.datum === null ? "auto" :
+        (JSON.stringify(pose.datum) === (kind==="step"?"[0,0,0]":"[0,0,-21]") && pose.normal === "+Z" ? "mount" : "user")
+    property bool customEditor: false
+    property real step: 1
+    property real yaw: 34
+    property real pitch: 33
+    property real zoom: 1
+    property int viewId: 0
+    property int seq: 0
+    property int lastFrame: 0
+    property bool fast:false
+    property bool dirtyFrame:false
+    property int inFlight:0
+    property int lastSwitch:0
+    property int presented:0
+    function resetPreview() {
+        lastSwitch=seq
+        inFlight=0;dirtyFrame=false;redraw.stop();settle.stop()
+        pictureA.pending=null;pictureB.pending=null
+    }
+    function finishPreview(){
+        inFlight=0
+        if(dirtyFrame && !redraw.running && visible) redraw.start()
+    }
+    // Two textures. Keep the last image and its hit-test data paired until the
+    // replacement has decoded. Discard responses for an older model.
+    function showFrame(image){
+        const m=image.pending
+        if(!m || m.seq!==inFlight || m.seq<=lastSwitch || m.model!==kind)return
+        if(image.status===Image.Error){image.pending=null;issue="预览图片加载失败，请重试";finishPreview();return}
+        if(image.status!==Image.Ready)return
+        image.pending=null
+        if(invalid)issue=""
+        invalid=false;lastFrame=m.seq
+        frame=m;surface.front=image;presented++
+        finishPreview()
+    }
+    property bool started: false
+
+    function initial() {
+        return { normal:"+Z", rotation:0, datum:kind==="step"?null:[0,0,-21], dx:0, dy:0, dz:0, gauge:true }
+    }
+    function notify(t) { note=t; statusTimer.restart() }
+    function signText(n) { return (n>0 ? "+" : "") + String(Math.round(n*1000)/1000) }
+    function request(name, data) {
+        if(data.key===undefined)data.key=kind==="step" && imported ? imported.key : ""
+        if (!host) { issue="未连接到夹具插件"; return }
+        data.model=kind
+        data.seq=++seq
+        host.invokeCommand("placement."+name,JSON.stringify(data))
+    }
+    function selectKit(key,cfg) {
+        resetPreview()
+        ready=false;issue="";note="";frame=null;invalid=false;faces=[];customEditor=false
+        history=[];future=[];lastSaved="";kind=key
+        const result=cfg?Placement.prepare(JSON.parse(JSON.stringify(cfg))):null
+        if(result && !result.value){issue=result.error;return}
+        pose=result?result.value:initial()
+        selectPart(pieces.length?pieces[pieces.length-1].id:factoryVise?"vise":"table")
+        if(!pose.blank && !bare)pose=Object.assign({},pose,{blank:neutral})
+        if(cfg && controller.editing)lastSaved=JSON.stringify(pose)
+        stock3d=false;stockZoom=1.03
+        mode=!bare && hasStock && controller.editing?4:0
+        ready=true;exploded=false;camera(0)
+    }
+    function swap(key){
+        if(loadingFile)return
+        if(kind===key){selectPart(factoryVise?"vise":"table");return}
+        if(!kit){controller.editing=null;selectKit(key);return}
+        snapshot()
+        const b=blank
+        resetPreview()
+        const list=pieces.map(p=>key==="table" && p.on==="vise"?detach(p):p)
+        kind=key;faces=[];issue="";invalid=false
+        const keep=jaws && b.included!==false && b.round===kit.round && b.w>=kit.min && b.w<=kit.max
+        let next=keep?Object.assign({},b,{support:kit.z}):jaws?neutral:list.length?b:undefined
+        pose=Object.assign({},pose,{blank:next,layers:list})
+        selectPart(factoryVise?"vise":"table")
+        if(bare)mode=0
+        camera(0)
+    }
+    function receive(m) {
+        if(["placement.import","placement.poll","placement.open"].indexOf(m.topic)>=0){importReply(m);return}
+        if (m.model!==kind)return
+        if(m.topic==="placement.pick"){gizmo.pickedReply(m);return}
+        if(m.topic==="placement.preview"){
+            if(m.seq!==inFlight || m.seq<=lastFrame || m.seq<=lastSwitch)return
+            if(m.error){issue=m.error;invalid=true;lastFrame=m.seq;finishPreview();return}
+            const image=surface.front===pictureA?pictureB:pictureA
+            image.pending=m
+            image.source=m.png
+            showFrame(image)
+        }else if(m.error)issue=m.error
+        else if(m.topic==="placement.faces")faces=m.views
+    }
+    function copy() {
+        output.selectAll(); output.copy(); output.deselect()
+        notify("已复制定位配置")
+    }
+    function snapshot() {
+        const state={kind:kind,pose:pose,picked:picked}
+        if (!history.length || JSON.stringify(history[history.length-1])!==JSON.stringify(state))
+            history=history.slice(-39).concat([state])
+        future=[]
+    }
+    function change(fields,dragging) {
+        const v=Object.assign({},pose,fields)
+        const result=Placement.prepare(v)
+        if (!result.value) { notify(result.error); return }
+        if (result.text===JSON.stringify(pose)) return
+        if (!dragging) snapshot()
+        const shape=fields.blank && (fields.blank.w!==blank.w || fields.blank.d!==blank.d || fields.blank.h!==blank.h || fields.blank.round!==blank.round)
+        pose=result.value;issue="";note="";controller.problem=""
+        if(shape)faces=[]
+        if(invalid || shape || !placing || stock3d || !fields.blank) schedule(!!dragging)
+    }
+    function restore(state){
+        if(kind!==state.kind)resetPreview()
+        kind=state.kind;pose=state.pose;selectPart(state.picked);faces=[];customEditor=false;issue=""
+        if(!hasStock)mode=0
+        if(placing && over)stock3d=false
+        schedule(false)
+    }
+    function undo(){
+        if(!history.length)return
+        future=future.concat([{kind:kind,pose:pose,picked:picked}])
+        restore(history[history.length-1]);history=history.slice(0,-1)
+    }
+    function redo(){
+        if(!future.length)return
+        history=history.concat([{kind:kind,pose:pose,picked:picked}])
+        restore(future[future.length-1]);future=future.slice(0,-1)
+    }
+    function resetPose() {
+        customEditor=false
+        if(placing){editStock(neutral,false); stockZoom=1.03; viewStock(false);return}
+        change(initial())
+        camera(0)
+    }
+    function spin(value,drag) {
+        const n=Math.round(value*1000)/1000
+        change({rotation:n>180 || n< -180 ? ((n%360)+540)%360-180 : n},drag)
+    }
+    function moveAxis(i,n,drag) {
+        let obj={}
+        obj[["dx","dy","dz"][i]]=Math.round(n*1000)/1000
+        change(obj,drag)
+    }
+    function chooseFace(i) {
+        customEditor=false
+        change({normal:["+Z","-Z","+X","-X","+Y","-Y"][i],datum:i===0 && kind!=="step" ? [0,0,-21] : null})
+    }
+    function camera(i) {
+        viewId=i; yaw=[121,0,0,90][i]; pitch=[34,90,0,0][i]; zoom=1; schedule(false)
+    }
+    function zoomBy(z) {
+        zoom=Math.min(3.5,Math.max(.38,zoom*z)); schedule(true)
+    }
+    function schedule(moving) {
+        if (!visible || !ready) return
+        fast=moving;dirtyFrame=true
+        if (moving && !orbit.pressed && !gizmo.dragging) settle.restart()
+        else settle.stop()
+        if (!inFlight && !redraw.running) redraw.start()
+    }
+    function open() {
+        if (!visible || !started) return
+        if (!ready && !loadingFile && !issue) selectKit(kind)
+        else schedule(false)
+    }
+    onDesigningChanged: if(started) {if(designing)camera(0);else schedule(false)}
+    onExplodedChanged: if(started)schedule(false)
+    Component.onCompleted: { started=true; Qt.callLater(open) }
+    onVisibleChanged: Qt.callLater(open)
+    onModeChanged: {
+        schedule(false)
+        if (mode===2 && !faces.length && ready) request("faces",{config:pose})
+        customEditor=false
+    }
+    Timer { id: statusTimer; interval: 2200; onTriggered: bench.note="" }
+    Timer { id:settle;interval:150;onTriggered:if(bench.fast)bench.schedule(false) }
+    Timer {
+        id: redraw
+        interval: 16
+        onTriggered: {
+            if (bench.visible && bench.ready && bench.host && !bench.inFlight && bench.dirtyFrame && surface.width>0 && surface.height>0){
+                bench.inFlight=bench.seq+1
+                bench.dirtyFrame=false
+                bench.request("preview",{ config:bench.pose,
+                    yaw:bench.placing && !bench.stock3d?90:bench.yaw,
+                    pitch:bench.placing && !bench.stock3d?90:bench.pitch,
+                    topStock:bench.placing && !bench.stock3d,
+                    solidStock:(bench.designing || (bench.placing && bench.stock3d)) && bench.hasStock && !bench.over?bench.resolved:null,
+                    designing:bench.designing,exploded:bench.designing && bench.exploded,
+                    holdHeight:gizmo.dragging?gizmo.holdHeight:null,
+                    zoom:bench.placing && !bench.stock3d?bench.stockZoom:bench.zoom, width:Math.round(surface.width),height:Math.round(surface.height),fast:bench.fast })
+            }
+        }
+    }
+    TextEdit { id:output; objectName:"output";visible:false;text:JSON.stringify(bench.pose);readOnly:true }
+
+
+    component FrameImage:Image{
+        property var pending:null
+        anchors.fill:parent
+        cache:false;smooth:true;asynchronous:false
+        fillMode:Image.Stretch
+        visible:!!bench.frame && surface.front===this
+        onStatusChanged:if(pending)bench.showFrame(this)
+    }
+    component Caption: Text {
+        font.pixelSize: 13
+        color: bench.muted
+        textFormat: Text.PlainText
+        verticalAlignment: Text.AlignVCenter
+    }
+    component Pill: Basic.Button {
+        id: btn
+        property bool active: false
+        property bool solid: false
+        property bool flatStyle: false
+        property int size: 14
+        hoverEnabled: true
+        implicitHeight: 36
+        implicitWidth: Math.max(32,words.implicitWidth+22)
+        opacity: enabled ? 1 : 0.43
+        padding: 2
+        contentItem: Text {
+            id:words
+            text: btn.text
+            font.pixelSize:btn.size
+            font.weight: btn.active || btn.solid ? Font.DemiBold : Font.Medium
+            color: btn.solid ? "white" : btn.active ? bench.teal : bench.ink
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 7
+            color: btn.solid ? (btn.down ? "#075f56" : "#08796c") : btn.active ? "#dcf4ed" :
+                   btn.hovered || btn.down ? "#e7eff2" : btn.flatStyle ? "transparent" : "#ffffff"
+            border.color: btn.active ? "#90d1c1" : btn.flatStyle || btn.solid ? "transparent" : bench.line
+        }
+    }
+    component NumberBox: Basic.TextField {
+        id: field
+        required property real value
+        property bool big: false
+        signal picked(real next)
+        text: String(Math.round(value*1000)/1000)
+        selectByMouse:true
+        implicitWidth: big ? 94 : 65
+        implicitHeight: big ? 40 : 34
+        font.pixelSize: big ? 21 : 15
+        font.weight:Font.DemiBold
+        color:bench.ink
+        horizontalAlignment:TextInput.AlignHCenter
+        verticalAlignment:TextInput.AlignVCenter
+        inputMethodHints:Qt.ImhFormattedNumbersOnly
+        background: Rectangle{
+            radius:7
+            color:"#fff"
+            border.width:field.activeFocus?2:1
+            border.color:field.activeFocus?bench.teal:bench.line
+        }
+        onActiveFocusChanged: if(activeFocus)selectAll()
+        onEditingFinished: {
+            const t=text.trim()
+            if (/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t) && isFinite(Number(t))) picked(Number(t))
+            else bench.notify("请输入数字")
+            text=Qt.binding(function(){return String(Math.round(field.value*1000)/1000)})
+        }
+    }
+    component Rule: Rectangle { Layout.fillWidth:true; implicitHeight:1; color:"#e4ebef" }
+    component VectorGrip: Item {
+        id: arm
+        required property int dir
+        property bool draggable: false
+        property point start
+        property real before: 0
+        property real ux:0
+        property real uy:0
+        readonly property var delta: bench.frame ? bench.frame.axes[dir] : [0,0]
+        readonly property real dx: delta[0]
+        readonly property real dy: delta[1]
+        readonly property real len: Math.sqrt(dx*dx+dy*dy)
+        readonly property real size: draggable ? 77 : 27
+        readonly property real angle: Math.atan2(dy,dx)*180/Math.PI
+        visible: len>.11
+        Rectangle {
+            height:arm.draggable?4:2
+            width:arm.size
+            y:-height/2
+            rotation:arm.angle
+            transformOrigin: Item.Left
+            color:bench.axesColor[arm.dir]
+            radius:2
+        }
+        Rectangle{
+            id: tip
+            x:arm.size*arm.dx/Math.max(.001,arm.len)-width/2
+            y:arm.size*arm.dy/Math.max(.001,arm.len)-height/2
+            width:arm.draggable?30:17;height:width;radius:width/2
+            color:arm.draggable?bench.axesColor[arm.dir]:"#f1f5f8"
+            border.width:arm.draggable?2:0
+            border.color:"white"
+            Caption{
+                anchors.centerIn:parent;text:"XYZ"[arm.dir]
+                font.pixelSize:arm.draggable?14:12;font.bold:true
+                color:arm.draggable ? "white" : bench.axesColor[arm.dir]
+            }
+            MouseArea{
+                objectName:"dragAxis"+arm.dir
+                anchors.fill:parent;anchors.margins:-4
+                enabled:arm.draggable
+                cursorShape:Qt.SizeAllCursor
+                preventStealing:true
+                onPressed:function(m) {
+                    bench.snapshot()
+                    arm.before=[bench.pose.dx,bench.pose.dy,bench.pose.dz][arm.dir]
+                    arm.start=mapToItem(surface,m.x,m.y)
+                    arm.ux=arm.dx;arm.uy=arm.dy
+                }
+                onPositionChanged:function(m) {
+                    if (!pressed) return
+                    const p=mapToItem(surface,m.x,m.y)
+                    const d=((p.x-arm.start.x)*arm.ux+(p.y-arm.start.y)*arm.uy)/(arm.ux*arm.ux+arm.uy*arm.uy)
+                    bench.moveAxis(arm.dir,arm.before+Math.round(d/bench.step)*bench.step,true)
+                }
+                onReleased:bench.schedule(false)
+            }
+        }
+    }
+    ColumnLayout {
+        id:body
+        readonly property var editor:bench
+        width:parent.width
+        spacing:bench.narrow ? 8 : 12
+        RowLayout{
+            Layout.fillWidth:true;spacing:bench.width<400?4:8
+            Pill{
+                objectName:"importStep";visible:bench.designing
+                text:bench.loadingFile?"导入中…":bench.width<410?"STEP / STL":"＋ 导入 STEP / STL"
+                size:13;active:true;enabled:!bench.loadingFile;onClicked:filePicker.open()
+            }
+            Pill{
+                objectName:"explode";visible:bench.designing
+                text:bench.exploded?"合拢":"分解";active:bench.exploded;size:13
+                enabled:bench.kind!=="table" || bench.pieces.length>0;onClicked:bench.exploded=!bench.exploded
+            }
+            Pill{
+                objectName:"adjust";visible:!bench.designing
+                text:bench.width<420?"夹具":"调整夹具";active:!bench.placing;size:13
+                onClicked:{bench.mode=0;bench.camera(0)}
+            }
+            Pill{
+                objectName:"placeStock";visible:!bench.designing
+                text:bench.width<420?"毛坯":"摆放毛坯";active:bench.placing;size:13;enabled:!bench.bare
+                onClicked:bench.startStock()
+            }
+            Caption{
+                Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize:12
+                text:bench.width<580?"":bench.designing?"支持多选或拖入多个模型":bench.placing?"移动蓝色毛坯，G54 同步更新":"选择旋转、移动、翻面或基准"
+            }
+            Pill{objectName:"undo";text:"撤销";enabled:bench.history.length>0;size:13;implicitWidth:48;onClicked:bench.undo()}
+            Pill{objectName:"redo";text:"重做";enabled:bench.future.length>0;size:13;implicitWidth:48;onClicked:bench.redo()}
+            Pill{objectName:"reset";visible:!bench.designing && bench.width>=360;text:"复位";size:13;onClicked:bench.resetPose()}
+        }
+        Pill{
+            visible:bench.designing && bench.controller.assets.length>0
+            objectName:"originals";size:13;Layout.fillWidth:true;implicitHeight:34
+            text:"本机元件库  ("+bench.controller.assets.length+")     ·     载入与管理"
+            enabled:!bench.loadingFile
+            onClicked:bench.controller.openLibrary()
+        }
+        GridLayout {
+            columns:bench.narrow ? 1 : 2
+            columnSpacing:16;rowSpacing:bench.narrow?8:12
+            Layout.fillWidth:true
+            Rectangle{
+                id:stage
+                Layout.fillWidth:true
+                Layout.minimumWidth:220
+                Layout.preferredHeight:bench.narrow?Math.round(Math.max(255,Math.min(462,bench.width*.81+62,bench.available*.57))):bench.cardHeight
+                Layout.alignment:Qt.AlignTop
+                color:"#f1f5f8"
+                radius:14
+                border.color:bench.hit?"#d75232":"#e1e9ed"
+                border.width:bench.hit?2:1
+                RowLayout{
+                    id:bar
+                    anchors{top:parent.top;left:parent.left;right:parent.right;margins:13}
+                    spacing:4
+                    Caption{
+                        text:bench.title;Layout.fillWidth:true;elide:Text.ElideMiddle
+                        color:bench.ink;font.weight:Font.DemiBold;font.pixelSize:14
+                    }
+                    Caption{
+                        objectName:"gaugeWarning";visible:bench.hit
+                        text:stage.width>370?"与校准球规干涉 · 请移开夹具":"球规干涉"
+                        color:"#ad2f1d";font.pixelSize:13;font.weight:Font.DemiBold
+                    }
+                    Caption{
+                        visible:!bench.hit
+                        text:bench.designing?(bench.exploded?"分解视图":"装配视图"):bench.placing?(bench.stock3d?"立体装配":"仿真 XY 平面"):"台面坐标"
+                        font.pixelSize:12
+                    }
+                }
+                Item {
+                    id:surface
+                    objectName:"surface"
+                    anchors{top:bar.bottom;bottom:views.top;left:parent.left;right:parent.right;leftMargin:2;rightMargin:2;topMargin:3;bottomMargin:4}
+                    clip:true
+                    onWidthChanged:bench.schedule(false)
+                    onHeightChanged:bench.schedule(false)
+                    property var front:null
+                    FrameImage{id:pictureA;objectName:"pictureA"}
+                    FrameImage{id:pictureB;objectName:"pictureB"}
+                    Caption{
+                        anchors.centerIn:parent
+                        visible:!bench.frame
+                        text:bench.issue || "正在载入装配…"
+                    }
+                    MouseArea{
+                        anchors.fill:parent
+                        id:orbit
+                        acceptedButtons:Qt.LeftButton|Qt.RightButton|Qt.MiddleButton
+                        enabled:!bench.placing || bench.stock3d
+                        preventStealing:true
+                        cursorShape:pressed?Qt.ClosedHandCursor:Qt.OpenHandCursor
+                        onPressed:function(m){gizmo.press(m)}
+                        onPositionChanged:function(m){if(pressed)gizmo.move(Qt.point(m.x,m.y),m.modifiers)}
+                        onReleased:function(m){gizmo.release(Qt.point(m.x,m.y),m.modifiers)}
+                        onCanceled:gizmo.cancel()
+                        onDoubleClicked:bench.placing?bench.viewStock(true):bench.camera(0)
+                        onWheel:function(w) { bench.zoomBy(w.angleDelta.y>0?1.12:1/1.12);w.accepted=true }
+                    }
+                    Rectangle{
+                        visible:bench.hit && (bench.designing || bench.placing)
+                        width:bench.frame?Math.max(22,8*bench.frame.scale+10):22;height:width;radius:width/2
+                        x:bench.frame?bench.frame.gauge[0]-radius:0;y:bench.frame?bench.frame.gauge[1]-radius:0
+                        color:"#44fe4726";border.color:"#d43119";border.width:3
+                        Rectangle{anchors.fill:parent;anchors.margins:3;border.color:"white";border.width:1;radius:width/2;color:"transparent"}
+                    }
+                    Handles{id:gizmo;anchors.fill:parent;bench:body.editor}
+                    Item{
+                        x:45;y:parent.height-42
+                        visible:!bench.designing && !bench.placing && surface.width>320 && bench.mode!==1
+                        Repeater{model:3;delegate:VectorGrip{required property int index;dir:index}}
+                    }
+                    Item{
+                        id:marker
+                        visible:!bench.designing && !!bench.frame && (bench.mode===1 || bench.mode===3)
+                        x:bench.frame?bench.frame.point[0]:0
+                        y:bench.frame?bench.frame.point[1]:0
+                        Rectangle{width:14;height:14;x:-7;y:-7;radius:7;color:"#006f67";border.width:3;border.color:"white"}
+                        Repeater { model:3; delegate:VectorGrip{required property int index;dir:index;draggable:true;visible:bench.mode===1 && len>.16} }
+                        Rectangle {
+                            visible:!bench.designing && bench.mode===3
+                            x:11;y:-14;width:71;height:27;radius:6;color:"#005f57"
+                            Caption{anchors.centerIn:parent;text:"定位基准";color:"white";font.pixelSize:12}
+                        }
+                    }
+                    Item {
+                        id:callout
+                        x:bench.frame ? bench.frame.gauge[0] : -50
+                        y:bench.frame ? bench.frame.gauge[1] : -50
+                        readonly property bool atRight: x>surface.width/2
+                        visible:!bench.designing && !bench.placing && bench.frame!==null && x>0 && x<surface.width && y>0 && y<surface.height && (bench.viewId===0 || bench.viewId===1 || bench.hit)
+                        readonly property color accent: bench.hit?"#bf3b25":"#aa6913"
+                        Rectangle{
+                            x:-4;y:-4;width:8;height:8;radius:4;color:callout.accent;border.color:"white";border.width:1
+                        }
+                        Rectangle{
+                            height:1.6
+                            transformOrigin:Item.Left
+                            property real vx:bubble.x+bubble.width/2
+                            property real vy:bubble.y+bubble.height/2
+                            width:Math.sqrt(vx*vx+vy*vy)
+                            rotation:Math.atan2(vy,vx)*180/Math.PI
+                            color:callout.accent
+                        }
+                        Rectangle{
+                            id:bubble
+                            width:tag.implicitWidth+18;height:27;radius:7
+                            color:bench.hit?"#fff0e9":"#fffaf0"
+                            border.color:bench.hit?"#f09276":"#e5bd79"
+                            x:callout.atRight ? surface.width-width-callout.x-13 : 13-callout.x
+                            y:callout.y<88? Math.min(52,surface.height-callout.y-30) : -Math.min(102,callout.y-12)
+                            Caption{ id:tag;anchors.centerIn:parent; font.pixelSize:12;font.weight:Font.DemiBold
+                                text:bench.hit?"球规干涉":surface.width>425?"球规 · 固定":"球规"; color:callout.accent }
+                        }
+                    }
+                    // Inverse orthographic projection in the simulation XY plane.
+                    // Drag in the stationary viewport, so pickup away from center never jumps.
+                    Item {
+                        id:board
+                        anchors.fill:parent
+                        visible:bench.placing && !!p && (bench.stock3d?p.solidStock:p.topStock)
+                        readonly property var p:bench.frame
+                        readonly property real kx:p?width/p.viewSize[0]:1
+                        readonly property real ky:p?height/p.viewSize[1]:1
+                        readonly property real ax:p?p.axes[1][0]*kx:1
+                        readonly property real ay:p?p.axes[1][1]*ky:0
+                        readonly property real bx:p?-p.axes[0][0]*kx:0
+                        readonly property real by:p?-p.axes[0][1]*ky:-1
+                        readonly property real zx:p?p.axes[2][0]*kx:0
+                        readonly property real zy:p?p.axes[2][1]*ky:0
+                        readonly property real det:ax*by-ay*bx
+                        readonly property real ux:(p?p.origin[0]*kx:0)+ax*bench.rx+bx*bench.ry
+                        readonly property real uy:(p?p.origin[1]*ky:0)+ay*bench.rx+by*bench.ry
+                        readonly property real px:ux+ax*bench.ox+bx*bench.oy
+                        readonly property real py:uy+ay*bench.ox+by*bench.oy
+                        readonly property real tx:px+zx*(bench.blank.support+bench.blank.h)
+                        readonly property real ty:py+zy*(bench.blank.support+bench.blank.h)
+                        readonly property real hw:bench.blank.w/2
+                        readonly property real hd:bench.blank.round?hw:bench.blank.d/2
+                        function local(mx,my) {return [(by*mx-bx*my)/det,(ax*my-ay*mx)/det]}
+                        function inside(mx,my){
+                            if (Math.abs(det)<.001) return false
+                            const a=local(mx-tx,my-ty), b=local(zx,zy)
+                            if(bench.blank.round) {
+                                const u=-(a[0]*b[0]+a[1]*b[1])/Math.max(.000001,b[0]*b[0]+b[1]*b[1])
+                                const t=Math.max(0,Math.min(bench.blank.h,u))
+                                return Math.pow(a[0]+b[0]*t,2)+Math.pow(a[1]+b[1]*t,2)<=hw*hw
+                            }
+                            let l=0, r=bench.blank.h
+                            for(let j=0;j<2;j++){
+                                const h=j?hd:hw
+                                if(Math.abs(b[j])<.00001){if(Math.abs(a[j])>h)return false;continue}
+                                const near=(-h-a[j])/b[j],far=(h-a[j])/b[j]
+                                l=Math.max(l,Math.min(near,far));r=Math.min(r,Math.max(near,far))
+                            }
+                            return r>=l
+                        }
+                        Item{
+                            anchors.fill:parent;visible:!bench.stock3d
+                            Rectangle{x:0;y:board.uy;width:parent.width;height:1;color:"#63315562"}
+                            Rectangle{y:0;x:board.ux;width:1;height:parent.height;color:"#63315562"}
+                            Caption{x:parent.width-width-12;y:board.uy+3;text:"+X";font.bold:true;color:bench.axesColor[0]}
+                            Caption{x:board.ux+6;y:3;text:"+Y";font.bold:true;color:bench.axesColor[1]}
+                            Rectangle{
+                                id:piece
+                                objectName:"stockBody"
+                                x:board.px-width/2;y:board.py-height/2
+                                width:board.hw*2*board.ax;height:-board.hd*2*board.by
+                                radius:bench.blank.round?width/2:2
+                                color:bench.over?"#cad75337":grip.dragging?"#ac2282e8":"#cb2179d5"
+                                border.width:2;border.color:bench.over?"#9d2918":"#095199"
+                                Rectangle{anchors.fill:parent;anchors.margins:3;radius:parent.radius;color:"transparent";border.color:"#8fffffff"}
+                                Caption{
+                                    anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom;anchors.bottomMargin:9
+                                    text:grip.dragging?"移动中":"拖动毛坯";visible:parent.width>90 && parent.height>92
+                                    color:"white";font.pixelSize:12;font.weight:Font.DemiBold
+                                }
+                            }
+                            Rectangle{
+                                visible:board.p && bench.blank.mode!=="fixture"
+                                x:(board.p?board.p.point[0]*board.kx:0)-6
+                                y:(board.p?board.p.point[1]*board.ky:0)-6
+                                width:12;height:12;rotation:45;radius:2
+                                color:"white";border.color:"#05544b";border.width:2
+                            }
+                        }
+                        Item{
+                            objectName:"stockCenter"
+                            x:board.tx;y:board.ty
+                            Rectangle{x:-10;y:-10;width:20;height:20;radius:10;color:"#145dae";border.width:2;border.color:"white"}
+                            Rectangle{x:-6;y:-1;width:12;height:2;color:"white"}
+                            Rectangle{x:-1;y:-6;height:12;width:2;color:"white"}
+                            Rectangle{
+                                width:46;height:21;radius:5;x:-23;y:-36;color:bench.over?"#b23319":"#0c4484"
+                                Caption{anchors.centerIn:parent;text:"G54";color:"white";font.pixelSize:12;font.bold:true}
+                            }
+                        }
+                        MouseArea{
+                            id:grip
+                            objectName:"stockMap"
+                            anchors.fill:parent;hoverEnabled:true;preventStealing:true
+                            property bool dragging:false
+                            property real startX;property real startY;property real originalX;property real originalY
+                            property var original:null
+                            property bool changed:false
+                            cursorShape:dragging?Qt.ClosedHandCursor:board.inside(mouseX,mouseY)?Qt.OpenHandCursor:bench.stock3d?Qt.SizeAllCursor:Qt.ArrowCursor
+                            onPressed:function(m){
+                                if(!board.inside(m.x,m.y)){m.accepted=false;return}
+                                forceActiveFocus();startX=m.x;startY=m.y;originalX=bench.ox;originalY=bench.oy
+                                original=bench.pose;changed=false;dragging=true
+                            }
+                            function update(m){
+                                if(!dragging || (!changed && Math.abs(m.x-startX)+Math.abs(m.y-startY)<2))return
+                                if(!changed){bench.snapshot();changed=true}
+                                const d=board.local(m.x-startX,m.y-startY)
+                                const x=originalX+d[0],y=originalY+d[1],p=board.p
+                                const useSnap=bench.magnet && !(m.modifiers & Qt.AltModifier)
+                                const threshold=7/Math.max(.1,p.scale*board.kx)
+                                const toRef=Math.pow(x-p.delta[0],2)+Math.pow(y-p.delta[1],2)
+                                const toOrigin=x*x+y*y
+                                if(useSnap && Math.min(toRef,toOrigin)<=threshold*threshold)bench.locateStock(toRef<toOrigin?1:0,true)
+                                else {
+                                    const grid=m.modifiers & Qt.ControlModifier ? 1:10
+                                    bench.moveStock(Math.round(x*grid)/grid,Math.round(y*grid)/grid,true)
+                                }
+                            }
+                            onPositionChanged:function(m){if(pressed)update(m)}
+                            onReleased:function(m){
+                                update(m);dragging=false
+                                if(bench.stock3d)bench.schedule(false)
+                            }
+                            onCanceled:{if(changed && dragging){bench.pose=original;bench.schedule(false)}dragging=false}
+                            onWheel:function(w){if(!dragging)bench.zoomStock(w.angleDelta.y>0?1.12:1/1.12);w.accepted=true}
+                            Keys.onPressed:function(e){
+                                if(dragging)return
+                                const d=(e.modifiers & Qt.ShiftModifier)?1:0.1
+                                const dx=e.key===Qt.Key_Left?-d:e.key===Qt.Key_Right?d:0
+                                const dy=e.key===Qt.Key_Up?d:e.key===Qt.Key_Down?-d:0
+                                if(dx||dy){bench.moveStock(bench.ox+dx,bench.oy+dy,false);e.accepted=true}
+                            }
+                        }
+                    }
+                    Row {
+                        anchors.right:parent.right;anchors.rightMargin:12;anchors.bottom:parent.bottom;anchors.bottomMargin:6
+                        spacing:5
+                        Pill{objectName:"zoomOut";text:"−";size:18;implicitWidth:31;implicitHeight:31;onClicked:bench.placing?bench.zoomStock(1/1.18):bench.zoomBy(1/1.18)}
+                        Pill{objectName:"zoomIn";text:"+";size:18;implicitWidth:31;implicitHeight:31;onClicked:bench.placing?bench.zoomStock(1.18):bench.zoomBy(1.18)}
+                    }
+                }
+                RowLayout{
+                    id:views
+                    anchors{bottom:parent.bottom;left:parent.left;right:parent.right;margins:13}
+                    spacing:3
+                    Repeater{
+                        model:bench.placing?["俯视摆放","立体检查"]:["立体","俯视","正视","右视"]
+                        delegate:Pill{
+                            required property int index
+                            required property string modelData
+                            objectName:"view"+index
+                            enabled:!bench.placing || index===0 || !bench.over
+                            text:modelData;size:13
+                            implicitWidth:bench.placing?80:Math.min(54,(stage.width-42)/4)
+                            implicitHeight:32
+                            active:bench.placing?(index===1)===bench.stock3d:bench.viewId===index;flatStyle:!active
+                            onClicked:bench.placing?bench.viewStock(index===1):bench.camera(index)
+                        }
+                    }
+                    Item{ Layout.fillWidth:true }
+                    Caption{
+                        text:bench.manipulating?"拖零件移动 · 拖空白转视角":bench.placing?(stage.width>490?"拖动蓝色毛坯 · 方向键微调":"拖动蓝色毛坯"):bench.mode===1?"拖动彩色轴移动夹具":stage.width>475?"拖动转动视角 · 滚轮缩放":"拖动转动视角"
+                        font.pixelSize:12;visible:stage.width>379
+                    }
+                }
+            }
+
+
+            Rectangle{
+                id:tools
+                Layout.preferredWidth:bench.narrow ? bench.width : (bench.width>1000?336:302)
+                Layout.fillWidth:bench.narrow;Layout.alignment:Qt.AlignTop
+                Layout.preferredHeight:Math.max(bench.cardHeight,fields.implicitHeight+(bench.narrow ? 22:32))
+                color:"#ffffff";radius:14;border.color:bench.line
+                ColumnLayout{
+                    id:fields
+                    anchors.fill:parent;anchors.margins:bench.narrow ? 11 : 16
+                    spacing:bench.narrow ? 6 : 13
+                    ColumnLayout{
+                        id:builder
+                        visible:bench.designing
+                        Layout.fillWidth:true;Layout.fillHeight:true
+                        spacing:8
+                        RowLayout{
+                            Layout.fillWidth:true
+                            Caption{text:"装配层";font.pixelSize:17;font.weight:Font.DemiBold;color:bench.ink}
+                            Item{Layout.fillWidth:true}
+                            Pill{
+                                objectName:"layerImport";text:"＋ 导入 STEP";active:true;implicitHeight:30;implicitWidth:91;size:12
+                                enabled:!bench.loadingFile;onClicked:bench.pickFile()
+                            }
+                            Pill{objectName:"clearStack";text:"清至转盘";size:12;implicitHeight:28;flatStyle:true;enabled:bench.pieces.length>0 || bench.factoryVise;onClicked:bench.clearAll()}
+                        }
+                        RowLayout{
+                            visible:!bench.bare;Layout.fillWidth:true
+                            Caption{Layout.fillWidth:true;elide:Text.ElideRight;text:bench.hasStock?bench.stockSize:"毛坯";color:"#225a8f";font.weight:Font.DemiBold}
+                            Pill{objectName:"layer0";text:bench.hasStock?"移除毛坯":"＋ 放入毛坯";size:12;implicitHeight:27;onClicked:bench.placeStock()}
+                        }
+                        ListView{
+                            id:rows
+                            visible:count>0;Layout.fillWidth:true
+                            Layout.preferredHeight:Math.min(3,count)*40
+                            clip:true;boundsBehavior:Flickable.StopAtBounds
+                            model:bench.pieces.length
+                            currentIndex:bench.selectedPiece?count-1-bench.pieces.findIndex(p=>p.id===bench.picked):-1
+                            onCurrentIndexChanged:if(currentIndex>=0 && currentIndex<count)positionViewAtIndex(currentIndex,ListView.Contain)
+                            Basic.ScrollBar.vertical:Basic.ScrollBar{policy:ScrollBar.AsNeeded}
+                            delegate:Item{
+                                id:record
+                                required property int index
+                                readonly property int pos:bench.pieces.length-index-1
+                                readonly property var part:bench.pieces[pos]||({})
+                                readonly property bool active:part.id===bench.picked
+                                height:40;width:rows.width-(rows.count>3?9:0)
+                                Rectangle{
+                                    anchors.fill:parent;anchors.bottomMargin:4;radius:7
+                                    color:gizmo.action==="stack" && gizmo.target===record.part.id?"#baecda":record.active?"#e5f6f0":"#f5f8fa";border.color:record.active?bench.teal:bench.line
+                                    Rectangle{
+                                        x:6;y:6;width:24;height:24;radius:6;color:bench.paints[Math.max(record.pos,0)%bench.paints.length]
+                                        Caption{anchors.centerIn:parent;text:String(record.pos+1);color:"white";font.bold:true}
+                                    }
+                                    Caption{x:37;height:parent.height;width:parent.width-90;text:bench.displayLabel(record.part);elide:Text.ElideMiddle;color:bench.ink;font.weight:Font.DemiBold}
+                                    MouseArea{
+                                        objectName:"part"+record.pos;anchors.fill:parent;anchors.rightMargin:50;cursorShape:Qt.PointingHandCursor
+                                        onClicked:bench.selectPart(record.part.id)
+                                    }
+                                    Pill{objectName:"removePart"+record.pos;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;implicitWidth:50;implicitHeight:30;size:12;flatStyle:true;text:"移除";onClicked:bench.removePart(record.part.id)}
+                                }
+                            }
+                        }
+                        Repeater{
+                            model:[
+                                {title:bench.hasStock?bench.stockSize:"毛坯",on:false,show:false},
+                                {title:bench.jaws?bench.kit.title:"",on:bench.jaws,show:bench.jaws},
+                                {title:bench.factoryVise?"官方虎钳底座":"添加官方虎钳底座",on:bench.factoryVise,show:!!bench.kit},
+                                {title:"C 转盘  +  校准球规",on:true,show:true}]
+                            delegate:Rectangle{
+                                id:layer
+                                required property var modelData
+                                required property int index
+                                Layout.fillWidth:true;visible:modelData.show
+                                Layout.leftMargin:index===1?6:0;Layout.rightMargin:Layout.leftMargin
+                                implicitHeight:34;radius:6
+                                color:gizmo.action==="stack" && gizmo.target===(index===3?"table":"vise")?"#baecda":index===3?"#ebf1f5":bench.editingVise?"#e6f6f2":"#f8fafc"
+                                border.color:bench.editingVise && index===2?bench.teal:bench.line
+                                Rectangle{x:0;width:5;height:parent.height;radius:3;color:layer.index===1?"#b66e24":layer.index===2?"#299c89":"#577186"}
+                                Caption{x:13;anchors.verticalCenter:parent.verticalCenter;width:parent.width-66;elide:Text.ElideMiddle;text:layer.modelData.title;color:bench.ink;font.weight:Font.DemiBold}
+                                MouseArea{
+                                    objectName:"selectLayer"+layer.index;anchors.fill:parent;anchors.rightMargin:50
+                                    cursorShape:Qt.PointingHandCursor
+                                    onClicked:if(layer.index===3)bench.selectPart("table");else if(bench.factoryVise)bench.selectPart("vise");else bench.swap("vise")
+                                }
+                                Pill{
+                                    objectName:"layer"+layer.index
+                                    anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;anchors.rightMargin:4
+                                    implicitHeight:26;implicitWidth:45;flatStyle:true;size:12
+                                    text:layer.index===3?"固定":layer.modelData.on?"移除":"添加"
+                                    enabled:layer.index!==3
+                                    onClicked:bench.swap(layer.index===1 || !layer.modelData.on?"vise":"table")
+                                }
+                            }
+                        }
+                        ColumnLayout{
+                            visible:!!bench.selectedPiece
+                            Layout.fillWidth:true;spacing:7
+                            RowLayout{
+                                Caption{text:"放在";font.weight:Font.DemiBold;color:bench.ink}
+                                Basic.ComboBox{
+                                    id:onto;objectName:"supportLayer";Layout.fillWidth:true;Layout.minimumWidth:80;implicitHeight:32
+                                    font.pixelSize:12;textRole:"title"
+                                    model:bench.selectedPiece?bench.supports(bench.picked):[]
+                                    currentIndex:bench.selectedPiece?model.findIndex(p=>p.id===bench.selectedPiece.on):-1
+                                    onActivated:function(i){bench.restOn(bench.picked,model[i].id)}
+                                }
+                                Pill{objectName:"duplicate";text:"复制";size:12;implicitHeight:32;onClicked:bench.duplicatePart()}
+                            }
+                            Caption{Layout.fillWidth:true;wrapMode:Text.Wrap;color:bench.ink;text:"拖零件平移，拖蓝色 Z 升降。拖紫环旋转，拖「叠放」到另一件上。";font.pixelSize:12}
+                            RowLayout{
+                                Layout.fillWidth:true;spacing:3
+                                Caption{text:"旋转轴";font.pixelSize:12}
+                                Repeater{
+                                    model:["X","Y","Z"]
+                                    delegate:Pill{
+                                        required property string modelData
+                                        objectName:"rotate"+modelData
+                                        text:modelData;size:12;implicitWidth:29;implicitHeight:29
+                                        active:gizmo.spinAxis==="r"+modelData.toLowerCase()
+                                        onClicked:gizmo.spinAxis="r"+modelData.toLowerCase()
+                                    }
+                                }
+                                Item{Layout.fillWidth:true}
+                                Pill{objectName:"fine";text:bench.details?"收起":"精调";implicitHeight:29;size:12;active:bench.details;onClicked:bench.details=!bench.details}
+                            }
+                            Caption{
+                                Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12
+                                text:bench.selectedPiece?"X  "+bench.selectedPiece.x+"    Y  "+bench.selectedPiece.y+"    Z  "+bench.selectedPiece.z+" mm     "+bench.selectedPiece[gizmo.spinAxis]+"°":""
+                            }
+                            GridLayout{
+                                Layout.fillWidth:true;visible:bench.details;columns:3;columnSpacing:5;rowSpacing:4
+                                Repeater{
+                                    model:["x","y","z","rx","ry","rz"]
+                                    delegate:ColumnLayout{
+                                        id:manual;required property string modelData
+                                        Layout.fillWidth:true;spacing:2
+                                        Caption{text:manual.modelData.toUpperCase()+(manual.modelData.length===1?"  mm":"  °");font.pixelSize:11}
+                                        NumberBox{
+                                            objectName:"partField"+manual.modelData
+                                            Layout.fillWidth:true;implicitWidth:51
+                                            value:bench.selectedPiece?bench.selectedPiece[manual.modelData]:0
+                                            onPicked:function(n){let p={};p[manual.modelData]=n;bench.patchPart(bench.picked,p,false)}
+                                        }
+                                    }
+                                }
+                            }
+                            RowLayout{
+                                Layout.fillWidth:true;visible:bench.details
+                                Pill{objectName:"origin";text:"保留 STEP 原点";active:!!bench.selectedPiece && !!bench.selectedPiece.origin;size:12;implicitHeight:29
+                                    onClicked:bench.patchPart(bench.picked,{origin:!bench.selectedPiece.origin,x:0,y:0,z:0},false)}
+                                Pill{objectName:"resetPiece";Layout.fillWidth:true;text:"复位";size:12;implicitHeight:29
+                                    onClicked:bench.patchPart(bench.picked,{origin:false,x:0,y:0,z:0,rx:0,ry:0,rz:0,normal:"+Z"},false)}
+                            }
+                        }
+                        RowLayout{
+                            visible:bench.editingVise
+                            Layout.fillWidth:true
+                            Caption{text:"选择钳口";font.weight:Font.DemiBold;color:bench.ink}
+                            Item{Layout.fillWidth:true}
+                            Caption{font.pixelSize:12;text:bench.jaws?(bench.kit.round?"直径 ":"跨度 ")+bench.kit.min+" – "+bench.kit.max+" mm":""}
+                        }
+                        GridLayout{
+                            visible:bench.editingVise
+                            Layout.fillWidth:true;columns:2;rowSpacing:5;columnSpacing:5
+                            Repeater{
+                                model:bench.controller.cards.slice(0,6)
+                                delegate:Pill{
+                                    required property var modelData
+                                    required property int index
+                                    objectName:"jaw"+index
+                                    Layout.fillWidth:true;implicitWidth:100;implicitHeight:32;size:13
+                                    text:index===5?"H35 · 示例":modelData.title
+                                    active:modelData.id===bench.kind
+                                    onClicked:bench.swap(modelData.id)
+                                }
+                            }
+                        }
+                        Caption{
+                            visible:bench.editingVise && bench.kind==="case35";Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12;color:"#994f18"
+                            text:"示例软爪，端部收窄一半，夹持面加高至 35 mm。"
+                        }
+                        RowLayout{
+                            visible:bench.hasStock && !bench.selectedPiece;Layout.fillWidth:true
+                            Repeater{
+                                model:3
+                                delegate:ColumnLayout{
+                                    id:sizeField
+                                    required property int index
+                                    Layout.fillWidth:true;visible:index!==1 || !bench.blank.round;spacing:3
+                                    Caption{text:[bench.blank.round?"直径":"宽 X","深 Y","高 Z"][sizeField.index]+"  mm";font.pixelSize:12}
+                                    NumberBox{
+                                        objectName:"size"+sizeField.index
+                                        Layout.fillWidth:true;implicitWidth:57
+                                        value:[bench.blank.w,bench.blank.d,bench.blank.h][sizeField.index]
+                                        onPicked:function(n){let f={};f[["w","d","h"][sizeField.index]]=n;bench.editStock(f,false)}
+                                    }
+                                }
+                            }
+                        }
+                        Caption{
+                            Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12
+                            text:bench.selectedInfo?"底面 "+bench.selectedInfo.bottom.toFixed(1)+" mm     ·     顶面 "+bench.selectedInfo.top.toFixed(1)+" mm":bench.kind==="table"?"可拖入多个 STEP 文件，或添加官方虎钳底座。":bench.kind==="vise"?"选中官方虎钳底座后可配置钳口。":bench.jaws && bench.frame && !bench.invalid?"单侧行程  "+bench.frame.travel.toFixed(2)+" mm     ·     支承  "+bench.blank.support+" mm":"可在装配定位里调整基准和毛坯。"
+                        }
+                        Item{Layout.fillHeight:true;implicitHeight:1}
+                        Pill{
+                            objectName:"goPosition";Layout.fillWidth:true;solid:true;text:"装配定位  →";enabled:!bench.bare && !bench.invalid
+                            onClicked:{bench.startStock();bench.controller.go(1)}
+                        }
+                    }
+
+                    RowLayout {
+                        visible:!bench.designing && !bench.placing
+                        Layout.fillWidth:true
+                        spacing:3
+                        Repeater {
+                            model:["旋转","移动","翻面","基准"]
+                            delegate:Pill{
+                                required property int index
+                                required property string modelData
+                                objectName:"mode"+index
+                                text:modelData;active:bench.mode===index
+                                flatStyle:!active
+                                Layout.fillWidth:true
+                                implicitWidth:45
+                                onClicked:bench.mode=index
+                            }
+                        }
+                    }
+                    Rule{visible:!bench.designing && !bench.placing}
+                    ColumnLayout {
+                        id:stockTools
+                        visible:bench.placing
+                        Layout.fillWidth:true;Layout.fillHeight:true
+                        spacing:bench.narrow?6:9
+                        RowLayout{
+                            Layout.fillWidth:true
+                            Caption{text:"摆放毛坯";font.pixelSize:17;font.weight:Font.DemiBold;color:bench.ink}
+                            Item{Layout.fillWidth:true}
+                            Pill{objectName:"cube";enabled:!bench.jaws || !bench.kit.round;text:"方坯";active:!bench.blank.round;implicitHeight:32;onClicked:bench.editStock({round:false},false)}
+                            Pill{objectName:"round";enabled:!bench.jaws || bench.kit.round;text:"圆坯";active:bench.blank.round;implicitHeight:32;onClicked:bench.editStock({round:true},false)}
+                        }
+                        Caption{text:"拖动蓝色毛坯，G54 跟随顶面中心。";font.pixelSize:13;wrapMode:Text.Wrap;Layout.fillWidth:true}
+                        RowLayout {
+                            Layout.fillWidth:true;spacing:7
+                            Repeater{
+                                model:3
+                                delegate:ColumnLayout{
+                                    required property int index
+                                    id:measure
+                                    Layout.fillWidth:true
+                                    visible:index!==1 || !bench.blank.round
+                                    spacing:4
+                                    readonly property string dim:["w","d","h"][index]
+                                    Caption{text:[bench.blank.round?"直径":"宽 X","深 Y","高 Z"][measure.index];font.pixelSize:12}
+                                    NumberBox{
+                                        objectName:"blank"+measure.index
+                                        Layout.fillWidth:true
+                                        value:bench.blank[measure.dim]
+                                        onPicked:function(n){let patch={};patch[measure.dim]=n;bench.editStock(patch,false)}
+                                    }
+                                }
+                            }
+                            Caption{text:"mm";Layout.alignment:Qt.AlignBottom;Layout.bottomMargin:9}
+                        }
+                        RowLayout{
+                            Layout.fillWidth:true
+                            Caption{text:"底面距台面";color:bench.ink}
+                            Item{Layout.fillWidth:true}
+                            NumberBox{objectName:"mountHeight";value:bench.blank.support;implicitWidth:86;onPicked:function(n){bench.editStock({support:n},false)}}
+                            Caption{text:"mm"}
+                        }
+                        Item{Layout.fillHeight:true}
+                        Rule{}
+                        RowLayout{
+                            Layout.fillWidth:true
+                            Caption{text:"偏移量  ·  mm";color:bench.ink;font.weight:Font.DemiBold}
+                            Item{Layout.fillWidth:true}
+                            Pill{objectName:"magnet";text:bench.magnet?"吸附  开":"吸附  关";active:bench.magnet;size:12;implicitHeight:27;onClicked:bench.magnet=!bench.magnet}
+                        }
+                        RowLayout{
+                            Layout.fillWidth:true;spacing:9
+                            Caption{text:"X";font.bold:true;color:bench.axesColor[0]}
+                            NumberBox{objectName:"stockX";Layout.fillWidth:true;value:bench.ox;onPicked:function(n){bench.moveStock(n,bench.oy,false)}}
+                            Caption{text:"Y";font.bold:true;color:bench.axesColor[1]}
+                            NumberBox{objectName:"stockY";Layout.fillWidth:true;value:bench.oy;onPicked:function(n){bench.moveStock(bench.ox,n,false)}}
+                        }
+                        RowLayout{
+                            Layout.fillWidth:true;spacing:6
+                            Pill{text:"原厂居中";objectName:"stockMode0";active:bench.blank.mode==="center";Layout.fillWidth:true;onClicked:bench.locateStock(0,false)}
+                            Pill{text:"对齐夹具基准";objectName:"stockMode1";active:bench.blank.mode==="fixture";Layout.fillWidth:true;onClicked:bench.locateStock(1,false)}
+                        }
+                        Item{Layout.fillHeight:true}
+                        Rectangle{
+                            Layout.fillWidth:true;implicitHeight:58;radius:8;color:bench.over?"#fff0e8":"#eaf3ff"
+                            Column{
+                                anchors.verticalCenter:parent.verticalCenter;x:11;width:parent.width-22;spacing:3
+                                Caption{text:"仿真 G54    ·    A 0°  /  C 0°";font.pixelSize:12}
+                                Caption{
+                                    objectName:"liveWcs";width:parent.width;wrapMode:Text.Wrap
+                                    font.pixelSize:width<240?12:15;font.weight:Font.DemiBold;color:bench.over?"#b03d16":"#155497"
+                                    text:bench.over?"中心超出台面或坐标范围":bench.stockWcs
+                                }
+                            }
+                        }
+                        Caption{
+                            Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12
+                            text:bench.blank.mode==="manual"?"偏心不改变钳口中心，请核对夹持面和刀路。":"重启后请在 Hub 按相同尺寸建坯。"
+                            color:bench.blank.mode==="manual"?"#995319":bench.muted
+                        }
+                    }
+                    ColumnLayout {
+                        visible:!bench.designing && bench.mode===0
+                        spacing:bench.narrow?6:12
+                        Layout.fillHeight:true;Layout.fillWidth:true
+                        Caption{
+                            visible:!bench.narrow; text:"绕 Z 轴旋转夹具";font.pixelSize:17;font.weight:Font.DemiBold;color:bench.ink
+                            Layout.alignment:Qt.AlignHCenter
+                        }
+                        Item {
+                            Layout.fillWidth:true
+                            Layout.fillHeight:true
+                            Layout.minimumHeight:bench.narrow ? 108 : 146
+                            Layout.preferredHeight:bench.narrow?111:176
+                            Rectangle{
+                                id:dial
+                                anchors.centerIn:parent
+                                width:Math.min(222,parent.width-30,parent.height-14);height:width;radius:width/2
+                                color:"#f5faf9";border.width:2;border.color:"#d3e4e1"
+                                Repeater{
+                                    model:48
+                                    delegate:Item{
+                                        required property int index
+                                        anchors.centerIn:parent
+                                        rotation:index*7.5
+                                        Rectangle{
+                                            width:index%12===0?3:1.5;height:index%12===0?13:index%3===0?9:5
+                                            x:-width/2;y:-dial.width/2+5
+                                            color:index%12===0?"#62918b":"#b5c9c8"
+                                            radius:1
+                                        }
+                                    }
+                                }
+                                Item{
+                                    anchors.centerIn:parent
+                                    rotation:-bench.pose.rotation
+                                    Rectangle{ x:-2;y:-dial.width/2+4;width:4;height:dial.width*.18;color:bench.teal;radius:2 }
+                                    Rectangle{
+                                        x:-10;y:-dial.width/2-10;width:20;height:20;radius:10
+                                        color:bench.teal;border.width:3;border.color:"#fff"
+                                    }
+                                }
+                                Column{
+                                    anchors.centerIn:parent
+                                    Caption{
+                                        anchors.horizontalCenter:parent.horizontalCenter
+                                        text:bench.signText(bench.pose.rotation)+"°";font.pixelSize:dial.width>155?30:22;font.bold:true;color:bench.teal
+                                    }
+                                    Caption{
+                                        anchors.horizontalCenter:parent.horizontalCenter
+                                        visible:dial.width>85
+                                        text:bench.narrow?"绕 Z 轴":"拖动圆环";font.pixelSize:12
+                                    }
+                                }
+                                MouseArea {
+                                    objectName:"angleDial"
+                                    anchors.fill:parent;anchors.margins:-8
+                                    cursorShape:pressed?Qt.ClosedHandCursor:Qt.PointingHandCursor
+                                    preventStealing:true
+                                    function pick(m) {
+                                        const x=m.x-width/2,y=m.y-height/2
+                                        if(Math.sqrt(x*x+y*y)<dial.width*.27)return
+                                        bench.spin(Math.round(Math.atan2(-x,-y)*180/Math.PI),true)
+                                    }
+                                    onPressed:function(m){bench.snapshot();pick(m)}
+                                    onPositionChanged:function(m){if(pressed)pick(m)}
+                                    onReleased:bench.schedule(false)
+                                }
+                            }
+                        }
+                        RowLayout{
+                            Layout.fillWidth:true;spacing:6
+                            Pill{objectName:"plus90";text:"左转 90°";size:14;Layout.fillWidth:true;onClicked:bench.spin(bench.pose.rotation+90,false);Accessible.name:"逆时针转 90 度"}
+                            Pill{objectName:"zeroAngle";text:"归零";Layout.fillWidth:true;onClicked:bench.spin(0,false)}
+                            Pill{objectName:"minus90";text:"右转 90°";size:14;Layout.fillWidth:true;onClicked:bench.spin(bench.pose.rotation-90,false);Accessible.name:"顺时针转 90 度"}
+                        }
+                        RowLayout {
+                            Layout.fillWidth:true
+                            Caption{text:"精确角度"}
+                            Item{ Layout.fillWidth:true }
+                            Pill{ text:"−";size:18;implicitWidth:34; onClicked:bench.spin(bench.pose.rotation-1,false) }
+                            NumberBox{
+                                objectName:"angle"
+                                value:bench.pose.rotation
+                                Accessible.name:"角度"
+                                onPicked:function(n){bench.change({rotation:n})}
+                            }
+                            Caption{text:"°";font.pixelSize:18;color:bench.ink}
+                            Pill{ text:"+";size:18;implicitWidth:34;onClicked:bench.spin(bench.pose.rotation+1,false)}
+                        }
+                    }
+                    ColumnLayout {
+                        visible:!bench.designing && bench.mode===1
+                        Layout.fillWidth:true;Layout.fillHeight:true
+                        spacing:bench.narrow?6:11
+                        Caption{text:"沿台面坐标轴移动";font.pixelSize:17;font.weight:Font.DemiBold;color:bench.ink}
+                        Caption{text:"拖动图中的彩色圆点，或按步长微调。";font.pixelSize:12;wrapMode:Text.Wrap;Layout.fillWidth:true}
+                        RowLayout{
+                            Layout.fillWidth:true;spacing:6
+                            Caption{text:"步长"}
+                            Repeater{
+                                model:[0.1,1,5]
+                                delegate:Pill{
+                                    required property real modelData
+                                    required property int index
+                                    objectName:"step"+index
+                                    text:String(modelData);active:bench.step===modelData
+                                    implicitWidth:36;implicitHeight:32;Layout.fillWidth:true
+                                    onClicked:bench.step=modelData
+                                }
+                            }
+                            Caption{text:"mm"}
+                        }
+                        Item{Layout.fillHeight:true}
+                        Repeater{
+                            model:3
+                            delegate:RowLayout{
+                                id:offset
+                                required property int index
+                                readonly property real value:[bench.pose.dx,bench.pose.dy,bench.pose.dz][index]
+                                spacing:7
+                                Layout.fillWidth:true
+                                Rectangle{
+                                    width:26;height:26;radius:13;color:bench.axesColor[offset.index]
+                                    Caption{anchors.centerIn:parent;text:"XYZ"[offset.index];font.bold:true;color:"white"}
+                                }
+                                Caption{text:["左右","前后","高度"][offset.index];visible:tools.width>275}
+                                Item{ Layout.fillWidth:true }
+                                Pill{
+                                    objectName:"subtract"+offset.index
+                                    text:"−";size:18;implicitWidth:34
+                                    onClicked:bench.moveAxis(offset.index,offset.value-bench.step,false)
+                                }
+                                NumberBox{
+                                    objectName:["dx","dy","dz"][offset.index]
+                                    Accessible.name:"XYZ"[offset.index]+" 偏移 mm"
+                                    value:offset.value
+                                    onPicked:function(n){bench.moveAxis(offset.index,n,false)}
+                                }
+                                Pill{
+                                    objectName:"add"+offset.index
+                                    text:"+";size:18;implicitWidth:34
+                                    onClicked:bench.moveAxis(offset.index,offset.value+bench.step,false)
+                                }
+                            }
+                        }
+                        Item{Layout.fillHeight:true}
+                        RowLayout{
+                            Layout.fillWidth:true
+                            Pill{objectName:"center";text:"水平归中";Layout.fillWidth:true;onClicked:bench.change({dx:0,dy:0})}
+                            Pill{objectName:"ground";text:"落到台面";Layout.fillWidth:true;onClicked:bench.moveAxis(2,bench.pose.dz-bench.clearance,false)}
+                        }
+                    }
+                    ColumnLayout {
+                        visible:!bench.designing && bench.mode===2
+                        Layout.fillWidth:true;Layout.fillHeight:true
+                        spacing:9
+                        Caption{text:"选择夹具朝上的一面";font.pixelSize:17;font.weight:Font.DemiBold;color:bench.ink}
+                        Caption{text:bench.kind==="step"?"选好朝向后，底面自动对齐转盘。":"正放对齐安装中心，其余按底面居中。";font.pixelSize:12;wrapMode:Text.Wrap;Layout.fillWidth:true}
+                        GridLayout{
+                            columns:2;rowSpacing:6;columnSpacing:7
+                            Layout.fillWidth:true;Layout.fillHeight:true
+                            Repeater {
+                                model:6
+                                delegate:Rectangle {
+                                    id:preview
+                                    required property int index
+                                    readonly property string code:["+Z","-Z","+X","-X","+Y","-Y"][index]
+                                    readonly property bool chosen:bench.pose.normal===code
+                                    Layout.fillWidth:true;Layout.fillHeight:true
+                                    Layout.minimumHeight:78
+                                    Layout.preferredHeight:95
+                                    color:"white";radius:8
+                                    border.color:chosen?bench.teal:bench.line;border.width:chosen?2:1
+                                    Image {
+                                        source:bench.faces.length===6 ? bench.faces[preview.index] : ""
+                                        anchors{top:parent.top;bottom:faceName.top;left:parent.left;right:parent.right;margins:4}
+                                        fillMode:Image.PreserveAspectFit;cache:false
+                                    }
+                                    Caption {
+                                        id:faceName
+                                        anchors{horizontalCenter:parent.horizontalCenter;bottom:parent.bottom;bottomMargin:5}
+                                        text:["正放","倒置","右侧","左侧","后侧","前侧"][preview.index]+"  "+preview.code
+                                        color:preview.chosen?bench.teal:bench.muted
+                                        font.weight:preview.chosen?Font.Bold:Font.Normal
+                                    }
+                                    MouseArea {
+                                        objectName:"face"+preview.index
+                                        anchors.fill:parent;cursorShape:Qt.PointingHandCursor
+                                        onClicked:bench.chooseFace(preview.index)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+
+                    ColumnLayout {
+                        visible:!bench.designing && bench.mode===3
+                        Layout.fillWidth:true; Layout.fillHeight:true;spacing:bench.narrow?6:9
+                        Caption{text:"用哪个点对齐转盘？";font.pixelSize:17;font.weight:Font.DemiBold;color:bench.ink}
+                        Repeater {
+                            model:[bench.kind==="step"?"模型原点":"安装中心","底面中心","指定基准点"]
+                            delegate:Rectangle{
+                                id:anchor
+                                required property int index
+                                required property string modelData
+                                readonly property bool chosen:bench.customEditor?index===2:bench.align===["mount","auto","user"][index]
+                                Layout.fillWidth:true
+                                implicitHeight:bench.narrow?50:60
+                                color:chosen?"#eef9f5":"white";radius:8;border.color:chosen?"#61bda9":bench.line
+                                RowLayout{
+                                    anchors.fill:parent;anchors.margins:10;spacing:11
+                                    Rectangle{
+                                        width:16;height:16;radius:8
+                                        color:"white";border.width:anchor.chosen?5:1;border.color:anchor.chosen?bench.teal:"#bacad0"
+                                    }
+                                    ColumnLayout{
+                                        Layout.fillWidth:true
+                                        spacing:3
+                                        Caption{text:anchor.modelData;font.weight:Font.DemiBold;color:bench.ink;font.pixelSize:14}
+                                        Caption{
+                                            text:[bench.kind==="step"?"正放，使用原始 STEP 的零点":"正放，按虎钳安装孔对齐","按当前朝向的外形范围居中","输入原始 STEP 中的点坐标"][anchor.index]
+                                            font.pixelSize:12
+                                        }
+                                    }
+                                }
+                                MouseArea{
+                                    objectName:"base"+anchor.index
+                                    anchors.fill:parent;cursorShape:Qt.PointingHandCursor
+                                    onClicked:{
+                                        bench.customEditor=anchor.index===2
+                                        if(anchor.index===0)bench.change({normal:"+Z",datum:bench.kind==="step"?[0,0,0]:[0,0,-21]})
+                                        else if(anchor.index===1)bench.change({datum:null})
+                                        else if(bench.frame)bench.change({datum:bench.frame.datum.map(function(n){return Math.round(n*1000)/1000})})
+                                    }
+                                }
+                            }
+                        }
+                        RowLayout{
+                            Layout.fillWidth:true
+                            Repeater{
+                                model:3
+                                delegate:ColumnLayout{
+                                    id:dim
+                                    required property int index
+                                    Layout.fillWidth:true
+                                    Caption{text:"XYZ"[dim.index]+"  mm";color:bench.axesColor[dim.index];font.weight:Font.DemiBold}
+                                    NumberBox{
+                                        objectName:["sx","sy","sz"][dim.index]
+                                        readOnly:!bench.customEditor && bench.align!=="user"
+                                        color:readOnly?bench.muted:bench.ink
+                                        Layout.fillWidth:true
+                                        value:bench.pose.datum?bench.pose.datum[dim.index]:bench.frame?bench.frame.datum[dim.index]:0
+                                        onPicked:function(n){
+                                            let d=bench.pose.datum.slice();d[dim.index]=n;bench.change({datum:d})
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Item{Layout.fillHeight:true}
+                    }
+                    Rule{visible:!bench.designing && !bench.placing}
+                    RowLayout{
+                        visible:!bench.designing && !bench.placing
+                        Layout.fillWidth:true
+                        Caption{
+                            text:Math.abs(bench.clearance)<.001?"底面与台面等高":
+                                (bench.clearance<0?"低于台面 ":"高出台面 ")+Math.abs(bench.clearance).toFixed(2)+" mm"
+                            color:Math.abs(bench.clearance)<.001?bench.teal:"#9c4818"
+                            font.weight:Font.DemiBold
+                            wrapMode:Text.Wrap
+                            Layout.fillWidth:true
+                        }
+                        Pill{objectName:"copy";size:13;text:"复制配置";implicitHeight:32;onClicked:bench.copy()}
+                    }
+                }
+            }
+        }
+        Rectangle {
+            id:feedback
+            Layout.fillWidth:true
+            implicitHeight:Math.max(42,feedbackText.implicitHeight+20)
+            readonly property bool warning:bench.over || bench.notSolid || bench.controller.phase==="error" || bench.hit || bench.issue!=="" || bench.clearance<-.001
+            color:warning?"#fff1e9":"#f4f8f9";radius:9
+            RowLayout {
+                id:feedbackText
+                anchors.verticalCenter: parent.verticalCenter
+                x:14;width:parent.width-28;spacing:8
+                Rectangle {width:8;height:8;radius:4;color:feedback.warning?"#da6624":"#168878"}
+                Caption{
+                    Layout.fillWidth:true
+                    wrapMode:Text.Wrap
+                    font.pixelSize:13
+                    color:feedback.warning?"#9e3d12":bench.muted
+                    text:bench.issue || (bench.over?"毛坯中心越界，请调整位置或选择原厂居中。":bench.notSolid?"模型有开放边，仅供预览。请导入封闭实体。":
+                        bench.hit?"夹具与固定球规相交，请移动或旋转夹具。":
+                        Math.abs(bench.clearance)>.001?"底面未贴合转盘。请在「移动」中选择「落到台面」。":
+                        bench.designing?"分解只改变视图。保存方案后可在「夹具方案」里切换。":
+                        bench.placing?(bench.blank.mode==="fixture"?"已对齐夹具基准。按住 Alt 拖动可临时关闭吸附。":"白菱形为夹具基准，十字线交点为原厂中心。"):"校准球规固定在 C 转盘上。")
+                }
+                Pill{
+                    visible:bench.hit || bench.clearance<-.001
+                    text:"撤销";enabled:bench.history.length>0;onClicked:bench.undo();implicitHeight:29;size:13
+                }
+                Caption{
+                    visible:bench.width>=740 && !bench.designing
+                    text:bench.placing?bench.stockSize:"X  "+bench.signText(bench.pose.dx)+"      Y  "+bench.signText(bench.pose.dy)+"      Z  "+bench.signText(bench.pose.dz)+"   mm     |     "+bench.pose.normal+" 朝上     "+bench.signText(bench.pose.rotation)+"°"
+                    color:bench.ink;font.weight:Font.Medium
+                }
+            }
+        }
+    }
+}

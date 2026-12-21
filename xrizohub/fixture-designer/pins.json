@@ -1,0 +1,51 @@
+{
+  "standard": {
+    "binaries": {
+      "CModule3DView.dll": "fbf41924d2cf58dd1f4bf3adf9704c6e42e9db85b97d6b4cf93536e65e02c0e4",
+      "XrizoHub.exe": "4b7a7312503bb440f018a16096c434e2ea8c68b79e9870a4f9fa37e5104b3f7b"
+    },
+    "files": {
+      "CNCSim_fixture/base.stl": "ae97bafe72a94a8b8fec109f0face726ee55bf5f8e6455cd54424f1f515ade46",
+      "CNCSim_fixture/calibration_sphere.stl": "22c7ea9e5aad3960ce431562edae7e17d167475a8869dcf33b90c4a18535313c",
+      "CNCSim_fixture/cube_big_l.stl": "459f791c141e0dd69712b9f52854eb3bd038545ac83b4e03f1c54f341a1a3ca0",
+      "CNCSim_fixture/cube_big_r.stl": "8826e22457dc3404f9170e36cc1fbfe7e3ca1a11cc48d5739e393186f707c89d",
+      "CNCSim_fixture/cube_small_l.stl": "d5e63a163c61a892989b1491ef1b2f2e867f4e2dea03fa17ee58358d436de39e",
+      "CNCSim_fixture/cube_small_r.stl": "5f8f01fdfc274f9c5f99b6f49cf22fe94f14fce1d9015fb2f81c2ce161ba92fa",
+      "CNCSim_fixture/cylinder_big_l.stl": "6d81966e31433357d26db50a08dc9fe611a6e981ee449af6bede9c868dbf0418",
+      "CNCSim_fixture/cylinder_big_r.stl": "55b5d4cc6f7ce2a0df0b8b741a5bf59acb7895ed3bdfd220a6cf54406210f5dd",
+      "CNCSim_fixture/cylinder_small_l.stl": "42d8482592b0d42f4dd0af25e869cbc369d221b52d48e8039a362e957cb0b332",
+      "CNCSim_fixture/cylinder_small_r.stl": "b8c2069a2cd58c4451016069d8f73dab5f130693f47204383a4fdd1cfb9df14b",
+      "collision_model/a_axis.stl": "605f2fbada19fd8ca77441509654983abeb191b00fa62e01250110f3a80ce026",
+      "collision_model/base.stl": "e69492a0b4f5572f526b844e67908572e196d4b76797b0039c6918c56a3a4245",
+      "collision_model/calibration_sphere.stl": "8d9529e390b28819948859471e83b3dc747f87d7b4e186ba7dff174c48eb7b6a",
+      "collision_model/cube_big_l.stl": "6ab96869761f34ac4e7fbfe84b3f19d5159227a55cba609f661975f6372b22d7",
+      "collision_model/cube_big_r.stl": "1da90deb858bf79d72e470dc9af2a935488d38b19494993b027ed0633e1be23a",
+      "collision_model/cube_small_l.stl": "99e17037af27dc49e89e90d8800a1339fab120236d807f398873372529d608c3",
+      "collision_model/cube_small_r.stl": "450a3b16bc257ebed36dfc4936b93dba2e879a37f866e3368dcf153a88c4b241",
+      "collision_model/cylinder_big_l.stl": "e92a5294398ec8239a20803d7c68311f798d6d92603abdcdcd99499c98288103",
+      "collision_model/cylinder_big_r.stl": "74354266a686fccdd3bd6061b63888173119ca92e9bef6a98c94937892165302",
+      "collision_model/cylinder_small_l.stl": "601028d8289d0650ff741e7e0a6c0cd60718352161998b73c17cd7dc05e556de",
+      "collision_model/cylinder_small_r.stl": "c981c6376730518fee45ce949efea5f5e349221168b8f98e24264aa4b99eb204",
+      "collision_model/tool_holder.stl": "862b564e7ffcdabde90bfae0f6dd8488d4a44ee5502377a571ec94ef83bfe276",
+      "config/Config3D.ini": "1007820d7ac4cd92d41a3d9a4cfeabc233e7c4f71162cb4240f37489395073eb",
+      "fixture/base.stl": "b195a2168d43b5eabdd4d9da54539f4d1c0a300007512477f309083569d65d4c",
+      "fixture/cube_big_l.stl": "08edc5d26b138c02b1830208b5f20d0c897ea0febb5c7abbd2a4154cc1d455e6",
+      "fixture/cube_big_r.stl": "15fc1f674e3c8a8510d627e50f142b1d20236585779f4851526588cd008a2dd3",
+      "fixture/cube_small_l.stl": "f836295241024209928d9cdbd8d29305ad158a980a556a3c6f99e9ff2f1cca1f",
+      "fixture/cube_small_r.stl": "e9d86069ea291d1a052b7686dff676bc85fee3fd723f21ae882e7cbddedfb9bb",
+      "fixture/cylinder_big_l.stl": "505f42049b977ae1fe64aa224342576a9b744779e9264962f969f02cab437f4c",
+      "fixture/cylinder_big_r.stl": "c983076760da3553d58f7b57c40dfc0d46eb85a34bd9de098a5b35ba3bf7df2b",
+      "fixture/cylinder_small_l.stl": "61664ab6f9832dc3fe088d74d3683dd9f3a2e081d34f6c71ca7cc9bac5991044",
+      "fixture/cylinder_small_r.stl": "3489499eca5d2b26adf8ea22aa25e94c70f67fe2145b2b3904a51e5e1e0e1238"
+    },
+    "model": "WaterCooling",
+    "version": "1.3.1"
+  },
+  "test": {
+    "CNCSim_fixture/cube_small_l.stl": "a31e56be90152dbce08d7d0183a33db51b84b1182bfef4ea6975b5266e25c475",
+    "collision_model/cube_small_l.stl": "a31e56be90152dbce08d7d0183a33db51b84b1182bfef4ea6975b5266e25c475",
+    "CNCSim_fixture/cube_small_r.stl": "c1f73dbdc8567583c466f97070bc31755fb6c75df1d0f9e3bae2a09f6e3e81a6",
+    "collision_model/cube_small_r.stl": "c1f73dbdc8567583c466f97070bc31755fb6c75df1d0f9e3bae2a09f6e3e81a6",
+    "config/Config3D.ini": "90f3bdf22dd504662ceb759ec45732aa9fc4672aa87a94502003521a80385d5c"
+  }
+}

@@ -7,3 +7,5 @@
 *.nc.wm100-*/
 *.partial
 /dist/
+/xrizohub/fixture-designer/target/
+/xrizohub/fixture-designer/**/__pycache__/
