@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<package>
+    <pluginUid>1483522091</pluginUid>
+    <name>wm_fixture_designer</name>
+    <version>1.11.0</version>
+    <displayNameZh>WM-100 夹具定位</displayNameZh>
+    <displayNameEn>WM-100 Fixture Placement</displayNameEn>
+    <descriptionZh>夹具方案、装配定位和夹具设计/导入器。支持从四种原厂配置命名新建、H35 示例、管理元件库、导入 STEP / STL 和拖动毛坯同步仿真 G54。仅限 1.3.1 水冷版离线仿真。</descriptionZh>
+    <descriptionEn>Built-in fixture designer, four factory setups and an H35 example. Local STEP and STL library for offline simulation.</descriptionEn>
+    <author>WM-100 Fixture Designer</author>
+    <keywords>夹具;夹具库;转台;定位;STEP;STL;fixture;WM-100</keywords>
+    <uiLanguages>zh</uiLanguages>
+    <devLanguage>rust</devLanguage>
+    <platforms>win32-x64</platforms>
+    <runtime>
+        <library>wm_fixture_designer.dll</library>
+    </runtime>
+    <sidebar>true</sidebar>
+    <ui type="qml" entry="assets/main.qml"/>
+</package>

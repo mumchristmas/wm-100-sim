@@ -1,10 +1,12 @@
 # WM-100 仿真套件
 
-面向 xHorse WM-100 的机床仿真套件。项目旨在让开源与闭源 CAD/CAM 平台共用同一套机床几何、装配基准和运动学数据，减少移植时重复建模与标定的工作。
+本项目为 xHorse WM-100 提供机床模型、装配基准和运动学数据，供开源与闭源 CAD/CAM 平台复用。Fusion 机床仿真套件与 XrizoHub 夹具定位插件独立发布。
 
-当前版本提供 STEP 模型、JSON 装配与运动学数据、CSV 刀库轨迹。Autodesk Fusion 是首个完成适配的平台，支持毫米制三轴和 A/C 分度加工（3+2）。其他平台可基于通用数据开发机床仿真与后处理适配。
-
-[**V06.2.1-1216 · 下载完整套件**](https://github.com/mumchristmas/wm-100-sim/releases/download/V06.2.1-1216/WM-100-V06.2.1-1216.zip) · [单独下载 CPS](https://github.com/mumchristmas/wm-100-sim/releases/download/V06.2.1-1216/XM100-V06-AC-INDEX.cps) · 机床配置 V06-ATC R1 · [安装与对位](docs/install.md) · [验证范围](docs/validation.md) · [文件清单](kit.json)
+| 用途 | 文件与说明 |
+| --- | --- |
+| 通用建模与仿真 | [STEP 与装配映射](cad/) · [运动学数据](data/) · [坐标约定](docs/coordinates.md) |
+| Autodesk Fusion · 毫米制三轴与 A/C 分度（3+2） | [V06.2.1-1216 套件](https://github.com/mumchristmas/wm-100-sim/releases/download/V06.2.1-1216/WM-100-V06.2.1-1216.zip) · [单独下载 CPS](https://github.com/mumchristmas/wm-100-sim/releases/download/V06.2.1-1216/XM100-V06-AC-INDEX.cps) · [安装与对位](docs/install.md) |
+| XrizoHub · 离线装夹仿真 | [fixture-v1.11.0 预发布版](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-v1.11.0) · [安装与恢复](xrizohub/fixture-designer/) |
 
 > [!WARNING]
 > **请更新后处理器并重新生成 NC。** V06-1215、V06.1-1216 的常规 NC 缺少自动换刀后的对刀指令。V06.2-1216 已恢复自动对刀，但手动「测量刀具」仍可能只在仿真中出现。V06.2.1-1216 统一了自动与手动对刀。已导入 V06.1-1216 机床的用户只需[替换 CPS 并复核输出](docs/install.md#更新后处理器)。
@@ -15,9 +17,25 @@
 | --- | --- |
 | 机床装配 | [整机 STEP](cad/WM-100-Machine-ATC.step) 采用刀库收拢零位。[装配映射](cad/assembly.json)将实例路径关联到运动部件。 |
 | 夹具设计 | [独立转台](cad/WM-100-Rotary-Table.step)以台面中心为原点。[虎钳底座](cad/WM-100-Vise-Base.step)可按[对位图](docs/install.md#虎钳底座对位)定位。 |
+| 可换钳口 | [右侧 STEP](cad/jaws/) 包含大方、小方、大 V 主体、小 V 镶块和 H35 台阶钳口。小圆夹持用大 V 主体配镶块。 |
 | 运动计算 | 按[坐标与运动学](docs/coordinates.md)读取[轴线、限位与偏置](data/kinematics.json)和[刀库轨迹](data/magazine.csv)，用[参考姿态](data/reference-poses.json)核对计算结果。 |
 
+钳口以虎钳闭合位置为基准。复制右件，绕底座原点的 Z 轴旋转 180° 得到左件，再沿 ±Y 对称移动。小 V 镶块在全闭位置会相互干涉。钳口 STEP 单独提供，未收入 V06.2.1-1216 下载包。
+
+> [!IMPORTANT]
+> **H35 台阶钳口尚未经过实物验证。** 该设计仅作为插件和离线仿真的辅助数据，不能作为制造或实际装夹的依据。
+
+## XrizoHub 夹具定位
+
+在 XrizoHub 中选择钳口、导入 STEP 或 STL 夹具、调整毛坯位置并预览仿真 G54。插件采用 Rust 和 QML，通过 XrizoHub 插件接口加载。STEP 导入依赖本机 Hub 的转换组件。
+
+预发布版未签名，仅支持 Windows x64 默认路径安装的 XrizoHub 1.3.1 水冷版。使用前断开机床网络和 USB。切换方案会修改本机仿真模型与配置，升级或卸载前请先恢复原厂文件。
+
+[下载 .xrext](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-v1.11.0/wm_fixture_designer-win32-x64-1.11.0.xrext) · [安装、恢复与源码构建](xrizohub/fixture-designer/)
+
 ## Autodesk Fusion 适配
+
+机床配置 V06-ATC R1 · [套件文件清单](kit.json) · [验证范围](docs/validation.md)
 
 [机床 F3D](fusion/machine/WM-100-FusionSim-ATC-V06.1-1216.f3d) 由 Fusion 机床库导出，包含可编辑的机床模型、运动轴和碰撞设置。
 
@@ -39,7 +57,17 @@ Fusion 内置的 Autodesk CAM 后处理引擎执行 JavaScript CPS，无需第�
 
 [机床与属性](docs/post-processor.md#机床与属性) · [CPS 回调](docs/post-processor.md#cps-回调) · [刀库运动](docs/post-processor.md#刀库运动) · [外部仿真包格式](docs/post-processor.md#外部仿真包)
 
-## 后处理器许可
+## 授权范围
+
+本仓库按组件说明许可范围。
+
+| 组件 | 授权说明 |
+| --- | --- |
+| 机床、转台、虎钳及钳口模型，装配与运动学数据、文档 | 本项目尚未为这些内容指定开放许可。 |
+| XrizoHub 插件 | 原创代码、界面和构建工具尚未指定开源许可。随附的 [xrizo-plugin-abi](xrizohub/fixture-designer/vendor/xrizo-plugin-abi/LICENSE) 采用 MIT，其他依赖沿用各自许可。 |
+| Fusion 后处理器 | MIT 仅适用于下述原创贡献。 |
+
+### 后处理器许可
 
 `XM100-V06-AC-INDEX.cps` 基于 Autodesk 后处理器修改。本项目为 WM-100 编写的新增代码和原创修改采用 [MIT 许可证](fusion/post/LICENSE)。
 

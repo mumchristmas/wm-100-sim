@@ -1,0 +1,10 @@
+[package]
+name = "xrizo-plugin-abi"
+version = "0.2.0"
+edition = "2021"
+description = "XrizoHub 自定义插件 C ABI 的 Rust 绑定与导出宏（当前 v3 机床桥，宿主接受 {1,2,3}；零依赖）"
+license = "MIT"
+
+[lib]
+name = "xrizo_plugin_abi"
+path = "src/lib.rs"
