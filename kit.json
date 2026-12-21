@@ -39,11 +39,11 @@
   "assets": {
     "machine_step": {
       "path": "cad/WM-100-Machine-ATC.step",
-      "sha256": "9bea7dfd7ad63b46fa37247442987b06adbeefa3dd820f5a440c9ea2a8bc8f73"
+      "sha256": "6e4da70d08d9d93ec3cfd4202819bf67c5b9abd5b5716e556202c3cc8acaa1b9"
     },
     "table_step": {
       "path": "cad/WM-100-Rotary-Table.step",
-      "sha256": "4b4282ea408ae5aa1a71939b43128daddb1f40e2f99add26349d7543700c64f0"
+      "sha256": "9f60cd24b8088d7c93c38eeee43eb1d391fa3f11b48da520b442372791ce1de0"
     },
     "vise_step": {
       "path": "cad/WM-100-Vise-Base.step",
@@ -51,7 +51,7 @@
     },
     "machine_f3d": {
       "path": "fusion/machine/WM-100-FusionSim-ATC-V06.1-1216.f3d",
-      "sha256": "440d0727595755652659911a3caf6c71bf8d6f7d18bf5e4c0a181f1072234a7e",
+      "sha256": "13c7b3e2c54912f6f3e2080770a78a94339ed22940179e3515f102294775cd3d",
       "post": "post"
     },
     "vise_f3d": {
