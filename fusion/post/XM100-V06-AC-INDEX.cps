@@ -1,7 +1,7 @@
 // WM-100 V06-ATC. Axis angles are in radians in the simulation interface.
 // Does not correct TCP linking sweeps; validate the complete CAM program and actual tool/fixture separately.
  
-description = "WM-100 · V06.2.1-1216 · ATC · A/C 分度";
+description = "WM-100 · V06.3-1223 · ATC · A/C 分度";
 vendor = "Autodesk";
 vendorUrl = "http://www.autodesk.com";
 legal = "Copyright (C) 2012-2025 by Autodesk, Inc.";
@@ -28,6 +28,22 @@ highFeedrate = (unit == MM) ? 5000 : 200;
 
 // user-defined properties
 properties = {
+  wm100InitialSpindle: {
+    title      : "仿真开始时的主轴装刀",
+    description: "按实际起点回放首刀。未知时警告并只回放首刀对刀。已装其他刀时还刀段只核对机床运动，Fusion 无法绑定工序外的旧刀实体。不会省略 NC 的 M06 或 M654。",
+    group      : "preferences",
+    scope      : "machine",
+    type       : "enum",
+    values     : [
+      {title:"未知（首刀换刀未验证）", id:"unknown"},
+      {title:"已装程序首刀", id:"first"},
+      {title:"空主轴", id:"empty"},
+      {title:"已装 T1", id:"T1"}, {title:"已装 T2", id:"T2"},
+      {title:"已装 T3", id:"T3"}, {title:"已装 T4", id:"T4"},
+      {title:"已装 T5", id:"T5"}, {title:"已装 T6", id:"T6"}
+    ],
+    value      : "unknown"
+  },
   wm100ExportSimulationPackage: {
     title      : "导出外部仿真包",
     description: "仅在正常出码时，另存本次首道工序开始前的毛坯、可用的零件和夹具 STL，以及刀具和工序清单。每次生成新目录，不启动外部软件。",
@@ -149,7 +165,7 @@ properties = {
   },
   safePositionMethod: {
     title      : "Safe Retracts",
-    description: "Select your desired retract option. 'Clearance Height' retracts to the operation clearance height.",
+    description: "G28 退至机床 Z+8，再回 XY 参考点并归零 A/C。G53 工序间仅退机床 Z+8。间隙高度依赖工序自行退刀。结束时 G53 通过机床坐标回 XY 零位，其余方式使用 G28。",
     group      : "homePositions",
     type       : "enum",
     values     : [
@@ -158,7 +174,7 @@ properties = {
       {title:"Clearance Height", id:"clearanceHeight"}
     ],
     value: "G28",
-    scope: "post"
+    scope: ["machine", "post"]
   }
 };
 
@@ -338,6 +354,8 @@ var wm100WorkToMachine = new Matrix(
   new Vector(0, 0, 1)   // work Z in machine coordinates
 );
 var wm100ReplayEnabled = false;
+var wm100InitialTool; // undefined until the first call, 0 for an empty spindle
+var wm100FeedMode = 94; // last commanded mode, independent of forced modal resets
 var wm100ProgramStarted = false;
 var wm100PendingStartActions = [];
 var wm100SectionActive = false;
@@ -639,6 +657,9 @@ function startWM100Program() {
   gRotationModal.reset();
   writeBlock(gRotationModal.format(69));
   validateCommonParameters();
+  if (wm100ReplayEnabled) {
+    writeComment("REPLAY INITIAL " + getProperty("wm100InitialSpindle", "unknown"));
+  }
   wm100PendingStartActions.forEach(function(action) { action(); });
   wm100PendingStartActions = [];
 }
@@ -701,6 +722,15 @@ function formatFeedMode(mode) {
   return gFeedModeModal.format(fMode);
 }
 
+function setWM100FeedMode(mode) {
+  var next = mode == FEED_PER_REVOLUTION ? 95 : 94;
+  var code = formatFeedMode(mode);
+  if (next != wm100FeedMode) {
+    writeBlock(code || gFormat.format(next));
+    wm100FeedMode = next;
+  }
+}
+
 function onSection() {
   startWM100Program();
   wm100SectionActive = true;
@@ -710,9 +740,18 @@ function onSection() {
   var forceSectionRestart = optionalSection && !currentSection.isOptional();
   optionalSection = currentSection.isOptional();
   var insertToolCall = isToolChangeNeeded("number")|| forceSectionRestart;
-  var replayToolCall = insertToolCall && wm100ReplayEnabled;
+  validate(!tool.breakControl, "V06-BREAK 尚不支持断刀检查，测量刀长不能替代断刀判定。");
+  if (insertToolCall) {
+    setWM100FeedMode(FEED_PER_MINUTE);
+  }
   var newWorkOffset = isNewWorkOffset() || forceSectionRestart;
   var newWorkPlane = isNewWorkPlane() || forceSectionRestart;
+  if (wm100ReplayEnabled && isFirstSection() && insertToolCall &&
+      (wm100InitialTool === undefined || wm100InitialTool == tool.number)) {
+    // Bind a preloaded first tool before the shared initial retract.
+    machineSimulation({mode:TOOLCHANGE});
+    simulationToolChangeDone = true;
+  }
   if (insertToolCall || newWorkOffset || newWorkPlane || state.tcpIsActive) {
 
     // stop spindle before retract during tool change
@@ -722,9 +761,7 @@ function onSection() {
     if (!isFirstSection()) {
       cancelWorkPlane(true);
     }
-    if (!replayToolCall) {
-      writeRetract(Z);
-    }
+    writeRetract(Z);
   }else{
     writeBlock(toolLengthCompOutput.format(49));
   }
@@ -739,12 +776,7 @@ function onSection() {
   }
   writeToolCall(tool, insertToolCall);
 
-  // Output modal commands here
-  var feedMode = formatFeedMode(currentSection.feedMode);
-  if (replayToolCall && currentSection.feedMode == FEED_PER_REVOLUTION) {
-    writeBlock(feedMode);
-  }
-  //writeBlock(gPlaneModal.format(17), gAbsIncModal.format(90), feedMode);
+  setWM100FeedMode(currentSection.feedMode);
   startSpindle(tool, insertToolCall);
 
   // set wcs
@@ -1042,7 +1074,7 @@ function onCommand(command) {
     }
     
     var preloadTool = getNextTool(tool.number != getFirstTool().number);
-    if (!wm100ReplayEnabled && getProperty("preloadTool") && preloadTool) {
+    if (getProperty("preloadTool") && preloadTool) {
       writeBlock("T" + toolFormat.format(preloadTool.number));
     }
     return;
@@ -1071,6 +1103,7 @@ function onCommand(command) {
   case COMMAND_STOP_CHIP_TRANSPORT:
     return;
   case COMMAND_BREAK_CONTROL:
+    error("V06-BREAK 尚不支持断刀检查。请移除该请求或使用有独立判定的检查流程。");
     return;
   case COMMAND_TOOL_MEASURE:
     requestWM100ToolMeasurement();
@@ -1193,6 +1226,7 @@ function onClose() {
   startWM100Program();
   validate(wm100PendingToolMeasurements.length == 0, "V06-PROBE 缺少首刀自动换刀，无法安排对刀。");
   optionalSection = false;
+  setWM100FeedMode(FEED_PER_MINUTE);
   writeln("");
   
   // 先触发关闭冷却指令 (会根据上面的设定，先输出 M252 关闭外设，再输出 M09 关气/液)
@@ -1203,7 +1237,7 @@ function onClose() {
   cancelWorkPlane(true);
   writeBlock("G90 G53 G00 Z8.0");
   machineSimulation({z:8, coordinates:MACHINE, feed:0});
-  writeBlock("G28 G91 X0 Y0");
+  writeBlock(getProperty("safePositionMethod") == "G53" ? "G90 G53 G00 X0 Y0" : "G28 G91 X0 Y0");
   machineSimulation({x:0, y:0, coordinates:MACHINE, feed:0});
   writeBlock("M94");
   writeBlock("G90 G53 G00 A0.0 C0.0");
@@ -1656,7 +1690,11 @@ function checkWM100PassThrough(line) {
     "V06-MANUAL 禁止在手动 NC 中透传 M6/M06。请在下一道工序选择刀具，需要时使用 Fusion 的“强制换刀”。");
   validate(!/M[+-]?[#\[]/.test(compact),
     "V06-MANUAL 无法核对动态 M 指令。请使用明确的指令，换刀由 Fusion 工序安排。");
+  // Pass-through bypasses the kernel motion/offset model. Only accept a known
+  // non-motion block or a managed measurement. Check comments before folding spaces.
   if (!/M[+-]?0*654(?:\.0*)?(?![\d.])/.test(compact)) {
+    validate(!compact || /^(?:N\d+)?(?:M0*(?:0|1|7|8|9|251|252)(?:\.0*)?)?$/.test(compact),
+      "V06-MANUAL 未建模的手动 NC 会使机床仿真与出码不一致。仅支持注释、暂停、冷却和单独的 M654。请使用 Fusion 工序安排换刀和运动。");
     return {line:line};
   }
   var match = /^(?:N\s*\d+\s*)?(?:T\s*(\d+)\s*)?M\s*\+?0*654(?:\.0*)?(?:\s*T\s*(\d+))?$/.exec(words);
@@ -2105,18 +2143,15 @@ function writeWCS(section, wcsIsRequired) {
 // <<<<< INCLUDED FROM include_files/writeWCS.cpi
 // >>>>> INCLUDED FROM include_files/writeToolCall.cpi
 function writeToolCall(tool, insertToolCall) {
-  var replay = wm100ReplayEnabled;
-  if (!replay && !isFirstSection()) {
+  if (!isFirstSection()) {
     writeStartBlocks(!getProperty("safeStartAllOperations") && insertToolCall, function () {
       writeRetract(Z); // write optional Z retract before tool change if safeStartAllOperations is enabled
     });
   }
   writeStartBlocks(insertToolCall, function () {
-    if (!replay) {
-      writeRetract(Z);
-      if (getSetting("retract.homeXY.onToolChange", false)) {
-        writeRetract(settings.retract.homeXY.onToolChange);
-      }
+    writeRetract(Z);
+    if (getSetting("retract.homeXY.onToolChange", false)) {
+      writeRetract(settings.retract.homeXY.onToolChange);
     }
     if (!isFirstSection() && insertToolCall) {
       if (typeof forceWorkPlane == "function") {
@@ -2228,6 +2263,26 @@ function prepareWM100ToolReplay() {
     probes[number] = positions;
   }
 
+  var initial = getProperty("wm100InitialSpindle", "unknown");
+  var target = getSection(0).getTool().number;
+  if (initial == "unknown") {
+    warning("V06-START 主轴初始刀号未知。首刀仅回放对刀，未核验首次取还刀。请在机床后处理属性中指定实际装刀。");
+  } else if (initial == "empty") {
+    wm100InitialTool = 0;
+  } else if (initial == "first") {
+    wm100InitialTool = target;
+  } else {
+    validate(/^T[1-6]$/.test(initial), "V06-START 无效的主轴初始刀号。");
+    wm100InitialTool = Number(initial.substring(1));
+    validate(x.isWithin(wm100ReplayPocketX[wm100InitialTool - 1]), "V06-START 初始刀位超出 X 行程。");
+    if (wm100InitialTool != target) {
+      // A tool change binds the current CAM section. It cannot select an arbitrary old tool.
+      warning("V06-START 初始 T" + wm100InitialTool + " 还刀仅核对机床运动，未绑定旧刀和刀柄实体。首次还刀的刀具碰撞未验证。");
+    }
+  }
+  if (getProperty("safePositionMethod") != "G28") {
+    warning("V06-PARK 换刀前按所选退刀策略仿真。控制器接手后的回零为估计，未实测该起点。");
+  }
   wm100ReplayProbe = probes;
   wm100ReplayPath = FileSystem.replaceExtension(getOutputPath(), "SIM-ONLY.txt");
   writeln("%");
@@ -2247,10 +2302,13 @@ function writeWM100ReplayMove(axis, target, feed) {
   machineSimulation(move);
 }
 
-function writeWM100ReplayPocket(number, incomingTool) {
+function writeWM100ReplayPocket(number, incomingTool, openHere) {
   writeComment((incomingTool ? "REPLAY PICK UP T" : "REPLAY RETURN T") + number +
     (number == 1 || number == 5 ? "" : " - POCKET X ESTIMATED"));
   writeWM100ReplayMove("x", wm100ReplayPocketX[number - 1], 4500);
+  if (openHere) {
+    replayWM100Magazine(true);
+  }
   writeWM100ReplayMove("z", -10, 4500);
   writeWM100ReplayMove("z", -20, 2500);
   writeWM100ReplayMove("z", wm100ReplayPocketDepth, 700);
@@ -2275,7 +2333,9 @@ function writeWM100MeasuredTool(number, loadTool, comments) {
   if (getSimulationStreamPath()) {
     validate(wm100ReplayEnabled && wm100ReplayProbe[number] && (loadTool || wm100ReplayTool == number),
       "V06-PROBE 无法确认 T" + number + " 的仿真对刀状态。");
+    writeComment("REPLAY BEGIN " + (loadTool ? "M06 " : "") + "M654 T" + number);
     writeWM100ToolReplay(number);
+    writeComment("REPLAY END T" + number);
   } else {
     var toolWord = "T" + toolFormat.format(number);
     if (loadTool) {
@@ -2307,15 +2367,14 @@ function requestWM100ToolMeasurement(requestedNumber, comments) {
     return;
   }
 
-  // Leave the cutting state just as for a tool call. Replay models its own withdrawal.
+  // Share the NC withdrawal before entering the controller measurement cycle.
   validate(getProperty("safePositionMethod") != "clearanceHeight",
     "V06-PROBE 独立对刀需要机床坐标退刀。");
   onCommand(COMMAND_COOLANT_OFF);
   onCommand(COMMAND_STOP_SPINDLE);
   cancelWorkPlane(true);
-  if (!wm100ReplayEnabled) {
-    writeRetract(Z);
-  }
+  setWM100FeedMode(FEED_PER_MINUTE);
+  writeRetract(Z);
   writeWM100MeasuredTool(number, false, comments);
   writeWM100ToolActionPark();
   forceSpindleSpeed = true;
@@ -2631,23 +2690,28 @@ function replayWM100Magazine(opening) {
 
 function writeWM100ToolReplay(number) {
   var first = wm100ReplayTool === undefined;
-  var change = !first && wm100ReplayTool != number;
-  forceModals(gAbsIncModal, gFeedModeModal);
-  writeBlock(gAbsIncModal.format(90), gFeedModeModal.format(94), gFormat.format(40), gCycleModal.format(80));
-  if (first) {
+  var previous = first ? wm100InitialTool : wm100ReplayTool;
+  var change = previous !== undefined && previous != number;
+  // Do not consume the real post's next absolute-mode word in the replay.
+  forceModals(gFeedModeModal);
+  writeBlock(gFormat.format(90), gFeedModeModal.format(94), gCycleModal.format(80));
+  if (first && !change) {
     writeToolBlock("T" + toolFormat.format(number), mFormat.format(6));
   }
-  writeWM100ReplayMove("z", wm100ReplayPark, first ? 790 : 2000);
-  if (!first) {
+  // The NC retract is already in the stream. Only model motion inside M06/M654 here.
+  writeWM100ReplayMove("z", wm100ReplayPark, first && !change ? 790 : 2000);
+  if (getProperty("safePositionMethod") != "G28") {
+    writeComment("REPLAY ESTIMATED CONTROLLER HOME");
     writeWM100ReplayMove("y", 0, 6000);
     writeWM100ReplayMove("x", 0, 6000);
     writeWM100ReplayMove("a", 0, 3000);
     writeWM100ReplayMove("c", 0, 3000);
   }
   if (change) {
-    replayWM100Magazine(true);
-    writeWM100ReplayPocket(wm100ReplayTool, false);
-    writeWM100ReplayPocket(number, true);
+    if (previous) {
+      writeWM100ReplayPocket(previous, false, true);
+    }
+    writeWM100ReplayPocket(number, true, !previous);
     replayWM100Magazine(false);
   }
 

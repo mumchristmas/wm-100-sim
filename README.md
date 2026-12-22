@@ -5,11 +5,11 @@
 | 用途 | 文件与说明 |
 | --- | --- |
 | 通用建模与仿真 | [STEP 与装配映射](cad/) · [运动学数据](data/) · [坐标约定](docs/coordinates.md) |
-| Autodesk Fusion · 毫米制三轴与 A/C 分度（3+2） | [V6.2.2-1221 套件 ZIP](https://github.com/mumchristmas/wm-100-sim/releases/download/V6.2.2-1221/WM-100-V6.2.2-1221.zip) · [配套 CPS](fusion/post/XM100-V06-AC-INDEX.cps) · [安装与对位](docs/install.md) |
+| Autodesk Fusion · 毫米制三轴与 A/C 分度（3+2） | [V6.2.2-1221 套件 ZIP](https://github.com/mumchristmas/wm-100-sim/releases/download/V6.2.2-1221/WM-100-V6.2.2-1221.zip) · [开发版 CPS V06.3-1223](fusion/post/XM100-V06-AC-INDEX.cps) · [安装与对位](docs/install.md) |
 | XrizoHub · 离线装夹仿真 | [夹具定位 1.12.1 · 技术演示](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-v1.12.1) · [安装与恢复](xrizohub/fixture-designer/README.md#构建产物与安装) |
 
 > [!WARNING]
-> **从旧版升级时请核对后处理器。** V06-1215、V06.1-1216 的常规 NC 缺少自动换刀后的对刀指令。V06.2-1216 恢复了自动对刀，但手动测量仍可能只在仿真中出现。V6.2.2-1221 沿用 V06.2.1-1216 的 CPS。使用更早版本时，请[更新 CPS 并重新生成 NC](docs/install.md#更新后处理器)。
+> **从旧版升级时请核对后处理器。** V06-1215、V06.1-1216 的常规 NC 缺少自动换刀后的对刀指令。V06.2-1216 恢复了自动对刀，但手动测量仍可能只在仿真中出现。V6.2.2-1221 发布包沿用 V06.2.1-1216 的 CPS。当前仓库的 V06.3-1223 支持在机床属性中指定仿真开始时的装刀状态。使用更早版本时，请[更新 CPS 并重新生成 NC](docs/install.md#更新后处理器)。
 
 ## CAD 与独立仿真
 
@@ -40,7 +40,7 @@
 
 ## Autodesk Fusion 适配
 
-套件 V6.2.2-1221 · 机床配置 V06-ATC R1 · [套件文件清单](kit.json) · [验证范围](docs/validation.md)
+开发版 V6.3-1223 · 机床配置 V06-ATC R1 · [套件文件清单](kit.json) · [验证范围](docs/validation.md)
 
 [机床 F3D](fusion/machine/WM-100-FusionSim-ATC-V6.2.2-1221.f3d) 由 Fusion 机床库导出，包含可编辑的机床模型、运动轴和碰撞设置。
 
@@ -52,7 +52,7 @@
 
 ### 仿真与后处理
 
-- **换刀与对刀**　Fusion 回放刀库展开、还刀、取刀、收拢和对刀。刀库辅助轴仅用于仿真。运动中的干涉检查覆盖全部七组刀库部件与夹具，以及下盖、透明翻盖与毛坯。
+- **换刀与对刀**　异刀切换时，主轴先到旧刀位，刀库展开后还刀、取刀、收拢，再对刀。首刀动作按[起始装刀状态](docs/install.md#核对刀库联动)回放。刀库辅助轴仅用于仿真。运动中的干涉检查覆盖全部七组刀库部件与夹具，以及下盖、透明翻盖与毛坯。
 - **NC 输出**　每次自动调用 `Tn M06` 后，下一行输出 `M654 Tn`。独立对刀与仿真按同一刀号和顺序安排。深孔钻削采用固定啄深且无停留时保留 G83，启用递减啄深或孔底停留时展开循环。
 - **外部仿真包**　可随 NC 导出所选首道工序开始前的余料、可用的零件和夹具网格，以及刀具、工序和坐标系清单。默认关闭。
 

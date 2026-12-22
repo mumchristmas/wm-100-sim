@@ -1,10 +1,10 @@
 {
   "schema_version": "2.0.0",
   "name": "WM-100 Simulation Kit",
-  "status": "revised",
+  "status": "draft",
   "model_revision": "gauge-seat-20261221",
-  "version": "V6.2.2-1221",
-  "release_tag": "V6.2.2-1221",
+  "version": "V6.3-1223",
+  "release_tag": null,
   "compatibility": {
     "manufacturer": "xHorse",
     "machine": "WM-100",
@@ -37,7 +37,8 @@
     "gauge_check": "tests/check_gauge.py",
     "vise_alignment": "docs/vise-alignment.png",
     "post_license": "fusion/post/LICENSE",
-    "post_interface": "docs/post-processor.md"
+    "post_interface": "docs/post-processor.md",
+    "atc_check": "tests/check_atc.py"
   },
   "assets": {
     "machine_step": {
@@ -63,9 +64,9 @@
       "step": "vise_step"
     },
     "post": {
-      "version": "V06.2.1-1216",
+      "version": "V06.3-1223",
       "path": "fusion/post/XM100-V06-AC-INDEX.cps",
-      "sha256": "728daa4bc9b9acdc1882c7a143994f7658977bc6ba7ccee00509bbd0fe8a13f9"
+      "sha256": "e657d8ef39c29ea40e02494a5ea6043061e19fda5af3c8f7b882f8d5b59fd342"
     }
   }
 }
