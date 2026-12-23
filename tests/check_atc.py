@@ -30,6 +30,17 @@ def code(line):
     return re.sub(r"^N\d+", "", "".join(compact.split()))
 
 
+def check_dwell(word):
+    """Check the CPS time words even when all three outputs share the same bug."""
+    if re.search(r"G0?4(?![\d.])", word):
+        seconds = re.search(r"G0?4X(\d+(?:\.\d{1,3})?)$", word)
+        require(seconds and float(seconds[1]) > 0 and "P" not in word,
+                f"G04 needs positive X seconds: {word}")
+    if re.search(r"G82(?![\d.])", word):
+        require(word.count("P") == 1 and re.search(r"P[1-9]\d*(?![\d.])", word),
+                f"G82 needs positive integer P milliseconds: {word}")
+
+
 def blocks(text, replay):
     """Collapse each marked controller action and preserve the surrounding blocks."""
     active = None
@@ -109,6 +120,9 @@ def check(nc, replay, stream):
     expected = [code(s) for s in lines if code(s)]
     # The redirected file is preceded by a protected three-block stub.
     require(commands == ["%", "M30", "%"] + expected, "stream and replay commands differ")
+    # Includes G04 inside the M06/M654 replay, which blocks() collapses.
+    for word in expected:
+        check_dwell(word)
     with (Path(__file__).resolve().parents[1] / "data/magazine.csv").open() as f:
         path = [{k: float(r[k]) for k in AUX} for r in csv.DictReader(f)]
 

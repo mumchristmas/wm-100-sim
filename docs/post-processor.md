@@ -14,7 +14,7 @@
 
 ### 机床与属性
 
-按[安装说明](install.md)绑定本地后处理器 `user://XM100-V06-AC-INDEX.cps`。开发版 CPS V06.3-1223 使用 V6.2.2-1221 球规修正版机床。机床沿用内部型号 `WM-100-FusionSim-ATC-V06-1215`。该型号在仿真启动时检查机床说明中的 `ATC R1` 标记。
+按[安装说明](install.md)绑定本地后处理器 `user://XM100-V06-AC-INDEX.cps`。开发版 CPS V06.3.1-1223 使用 V6.2.2-1221 球规修正版机床。机床沿用内部型号 `WM-100-FusionSim-ATC-V06-1215`。该型号在仿真启动时检查机床说明中的 `ATC R1` 标记。
 
 | 后处理器属性 | 类型与默认值 | 作用 |
 | --- | --- | --- |
@@ -30,6 +30,7 @@
 | 初始化 | `onOpen()` 通过 [MachineConfiguration](https://cam.autodesk.com/posts/reference/classMachineConfiguration.html) 核对 A/C 转台布局。非毫米制、未启用标准 G68.2 倾斜工作平面或存在同时多轴切削时停止输出。 |
 | 工序与运动 | `onSection()` 读取当前工序、刀具和工作平面。`onRapid()`、`onLinear()`、`onCircular()` 分别处理快移、直线和圆弧。 |
 | 钻孔 | `onCyclePoint(x, y, z)` 处理孔位。适用固定循环时，等啄深且无停留的深孔使用 G83。递减啄深或孔底停留触发 [expandCyclePoint()](https://cam.autodesk.com/posts/reference/classPostProcessor.html)，逐孔展开。 |
+| 停留 | Fusion 传入秒数。独立停留及展开后的深孔停留使用 `G04 X`（秒）。钻孔和沉孔有停留时使用 `G82 P`（整数毫秒），无停留时使用 G81。例如 1.5 秒对应 `G04 X1.5` 或 `G82 … P1500`。G84 沿用旧版输出，未实测。 |
 | 自动换刀 | 常规 NC 中，`onCommand(COMMAND_LOAD_TOOL)` 连续输出 `Tn M06` 和 `M654 Tn`。首刀和同刀强制换刀同样处理。仅预选刀号、同刀连续加工或应用 `G43 H` 都不会额外触发测量。 |
 | 手动 NC | `onPassThrough(text)` 保留括号注释中的逗号，仅透传注释及独立的 M00、M01、M07、M08、M09、M251、M252。手写换刀、运动、刀补和未建模指令均报错。手动 M654 须独立成段，指定刀号时须与计划刀号一致。 |
 | 结束 | `onClose()` 完成程序收尾。启用导出时，`registerTerminationHandler()` 注册的处理函数核对最终 NC 与各网格，最后写入清单。 |

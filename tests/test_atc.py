@@ -67,6 +67,27 @@ def fixture(start="T2"):
 
 
 class AtcTests(unittest.TestCase):
+    def test_dwell_words_in_matching_outputs(self):
+        def with_block(word):
+            return tuple(text.replace("G94", word, 1) for text in fixture())
+
+        for word in ("G94 G04 X1.0", "G04X0.001", "G98 G82 Z-1 R2 P1500 F60",
+                     "G81 Z-1 R2 F60", "G84 Z-1 R2 P0.2 F60", "G43 H01 (G04 P0.2)"):
+            with self.subTest(word=word):
+                check(*with_block(word))
+        for word in ("G04 P1.5", "G04 X0", "G04 X0.1 P100", "G04 X0.0001",
+                     "G82 Z-1 R2", "G82P0", "G82P1.", "G82P1.5", "G82P1P2"):
+            with self.subTest(word=word), self.assertRaisesRegex(ValueError, "needs positive"):
+                check(*with_block(word))
+
+    def test_dwell_in_tool_replay(self):
+        nc, replay, stream = fixture()
+        marker = "(REPLAY MAGAZINE OPENED)"
+        replay = replay.replace(marker, marker + "\nG04 P5.47")
+        stream = stream.replace(marker + '"', marker + '"\nNcOutput: 1 "G04 P5.47"')
+        with self.assertRaisesRegex(ValueError, "G04 needs positive"):
+            check(nc, replay, stream)
+
     def test_initial_state(self):
         for state, expected in [("T2", [(2, 1)]), ("first", []), ("empty", [(0, 1)])]:
             with self.subTest(state=state):

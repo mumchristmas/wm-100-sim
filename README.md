@@ -5,11 +5,11 @@
 | 用途 | 文件与说明 |
 | --- | --- |
 | 通用建模与仿真 | [STEP 与装配映射](cad/) · [运动学数据](data/) · [坐标约定](docs/coordinates.md) |
-| Autodesk Fusion · 毫米制三轴与 A/C 分度（3+2） | [V6.2.2-1221 套件 ZIP](https://github.com/mumchristmas/wm-100-sim/releases/download/V6.2.2-1221/WM-100-V6.2.2-1221.zip) · [开发版 CPS V06.3-1223](fusion/post/XM100-V06-AC-INDEX.cps) · [安装与对位](docs/install.md) |
+| Autodesk Fusion · 毫米制三轴与 A/C 分度（3+2） | [V6.2.2-1221 套件 ZIP](https://github.com/mumchristmas/wm-100-sim/releases/download/V6.2.2-1221/WM-100-V6.2.2-1221.zip) · [开发版 CPS V06.3.1-1223](fusion/post/XM100-V06-AC-INDEX.cps) · [安装与对位](docs/install.md) |
 | XrizoHub · 离线装夹仿真 | [夹具定位 1.12.1 · 技术演示](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-v1.12.1) · [安装与恢复](xrizohub/fixture-designer/README.md#构建产物与安装) |
 
 > [!WARNING]
-> **从旧版升级时请核对后处理器。** V06-1215、V06.1-1216 的常规 NC 缺少自动换刀后的对刀指令。V06.2-1216 恢复了自动对刀，但手动测量仍可能只在仿真中出现。V6.2.2-1221 发布包沿用 V06.2.1-1216 的 CPS。当前仓库的 V06.3-1223 支持在机床属性中指定仿真开始时的装刀状态。使用更早版本时，请[更新 CPS 并重新生成 NC](docs/install.md#更新后处理器)。
+> **从旧版升级时请核对后处理器。** V06-1215、V06.1-1216 的常规 NC 缺少自动换刀后的对刀指令。V06.2-1216 恢复了自动对刀，但手动测量仍可能只在仿真中出现。V6.2.2-1221 发布包沿用 V06.2.1-1216 的 CPS。开发版 V06.3.1-1223 支持设置仿真开始时的装刀状态，并[修正 G04 和 G82 的停留单位](docs/validation.md)。使用更早版本时，请[更新 CPS 并重新生成 NC](docs/install.md#更新后处理器)。
 
 ## CAD 与独立仿真
 
@@ -40,7 +40,7 @@
 
 ## Autodesk Fusion 适配
 
-开发版 V6.3-1223 · 机床配置 V06-ATC R1 · [套件文件清单](kit.json) · [验证范围](docs/validation.md)
+开发版 V6.3.1-1223 · 机床配置 V06-ATC R1 · [套件文件清单](kit.json) · [验证范围](docs/validation.md)
 
 [机床 F3D](fusion/machine/WM-100-FusionSim-ATC-V6.2.2-1221.f3d) 由 Fusion 机床库导出，包含可编辑的机床模型、运动轴和碰撞设置。
 

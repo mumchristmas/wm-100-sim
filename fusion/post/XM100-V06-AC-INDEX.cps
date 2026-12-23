@@ -1,7 +1,7 @@
 // WM-100 V06-ATC. Axis angles are in radians in the simulation interface.
 // Does not correct TCP linking sweeps; validate the complete CAM program and actual tool/fixture separately.
  
-description = "WM-100 · V06.3-1223 · ATC · A/C 分度";
+description = "WM-100 · V06.3.1-1223 · ATC · A/C 分度";
 vendor = "Autodesk";
 vendorUrl = "http://www.autodesk.com";
 legal = "Copyright (C) 2012-2025 by Autodesk, Inc.";
@@ -201,6 +201,10 @@ var feedFormat = fpmFormat;
 var inverseTimeFormat = createFormat({decimals:3, type:FORMAT_REAL});
 var toolFormat = createFormat({decimals:0});
 var rpmFormat = createFormat({decimals:0});
+// WM-100: G04 X takes seconds, G82 P takes integer milliseconds. Keep G84 separate.
+// X is a time word here and must not update the modal position in xOutput.
+var g04Seconds = createFormat({prefix:"X", decimals:3, minDigitsRight:1, type:FORMAT_REAL});
+var g82Milliseconds = createFormat({prefix:"P", decimals:0, scale:1000});
 var secFormat = createFormat({decimals:3, type:FORMAT_REAL}); // seconds - range 0.001-1000
 var taperFormat = createFormat({decimals:1, scale:DEG});
 
@@ -834,7 +838,7 @@ function onDwell(seconds) {
   }
   seconds = clamp(0.001, seconds, 99999.999);
   var feedMode = gFeedModeModal.getCurrent();
-  writeBlock(gFeedModeModal.format(94), gFormat.format(4), "P" + secFormat.format(seconds));
+  writeBlock(gFeedModeModal.format(94), gFormat.format(4), g04Seconds.format(seconds));
   writeBlock(gFeedModeModal.format(feedMode));
 }
 
@@ -910,7 +914,7 @@ function writeDrillCycle(cycle, x, y, z) {
       writeBlock(
         gRetractModal.format(98), gAbsIncModal.format(90), gCycleModal.format(P > 0 ? 82 : 81),
         getCommonCycle(x, y, z, cycle.retract),
-        conditional(P > 0, "P"+secFormat.format(P)),
+        conditional(P > 0, g82Milliseconds.format(P)),
         feedOutput.format(F)
       );
       break;

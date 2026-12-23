@@ -3,7 +3,7 @@
   "name": "WM-100 Simulation Kit",
   "status": "draft",
   "model_revision": "gauge-seat-20261221",
-  "version": "V6.3-1223",
+  "version": "V6.3.1-1223",
   "release_tag": null,
   "compatibility": {
     "manufacturer": "xHorse",
@@ -64,9 +64,9 @@
       "step": "vise_step"
     },
     "post": {
-      "version": "V06.3-1223",
+      "version": "V06.3.1-1223",
       "path": "fusion/post/XM100-V06-AC-INDEX.cps",
-      "sha256": "e657d8ef39c29ea40e02494a5ea6043061e19fda5af3c8f7b882f8d5b59fd342"
+      "sha256": "1a829c75d086067b45d861b4ea7d4f198cf807eb37cab2fbe2a01eba64d13ba3"
     }
   }
 }
