@@ -287,7 +287,11 @@ pub(super) fn list() -> ResultX<Value> {
     });
     // The bundled demo has a stable id. Its catalog entry can be removed
     // independently of the jaw model and any saved copies.
-    rows.push(example());
+    let mut demo = example();
+    if let Some(name) = data["demoName"].as_str() {
+        demo["label"] = json!(name);
+    }
+    rows.push(demo);
     rows.retain(|item| {
         item["id"]
             .as_str()
@@ -303,22 +307,42 @@ pub(super) fn list() -> ResultX<Value> {
     }
     Ok(json!({"plans":rows,"assets":assets,"skipped":skipped}))
 }
-pub(super) fn save(viewer: &Viewer, v: &Value) -> ResultX<Value> {
-    motion::validate(&v["config"])?;
+fn checked_label(v: &Value) -> ResultX<&str> {
     let label = v["label"].as_str().unwrap_or("").trim();
     ensure(
         !label.is_empty() && label.chars().count() <= 64 && !label.chars().any(char::is_control),
         "请输入 1 至 64 个字符的方案名",
     )?;
+    Ok(label)
+}
+pub(super) fn save(viewer: &Viewer, v: &Value) -> ResultX<Value> {
+    motion::validate(&v["config"])?;
+    let label = checked_label(v)?;
     let g = model(v)?;
-    let parts = viewer.selected(g, v)?;
+    let mut parts = viewer.selected(g, v)?;
     let pose = Pose::new(g, &v["config"], &parts)?;
-    seat::check(g, &v["config"], &parts, &pose)?;
+    seat::check(viewer, g, &v["config"], &parts, &pose)?;
+    // Optional inspection references must never block a valid assembly
+    // or survive an explicit save against an incompatible part.
+    let config = &v["config"];
+    #[cfg(feature = "native-preview")]
+    let mut cleaned;
+    #[cfg(feature = "native-preview")]
+    let config = if native::contact::resolve(viewer, g, config, &parts, &pose).is_err() {
+        cleaned = config.clone();
+        cleaned
+            .as_object_mut()
+            .ok_or("缺少方案配置。")?
+            .remove("contacts");
+        &cleaned
+    } else {
+        config
+    };
     let mut o = plan(
         label,
         v["model"].as_str().unwrap(),
         v["key"].as_str().unwrap_or(""),
-        &v["config"],
+        config,
         "本机方案",
     );
     let root = dir()?;
@@ -326,7 +350,9 @@ pub(super) fn save(viewer: &Viewer, v: &Value) -> ResultX<Value> {
         let p = root.join(format!("WM100FX_{id}.json"));
         let prior = json_file(&p)?;
         ensure(
-            prior["id"] == id && prior["signature"] == v["prior"],
+            prior["id"] == id
+                && prior["signature"] == v["prior"]
+                && (v["priorLabel"].is_null() || prior["label"] == v["priorLabel"]),
             "方案已更新，请先刷新",
         )?;
         id.to_owned()
@@ -339,9 +365,14 @@ pub(super) fn save(viewer: &Viewer, v: &Value) -> ResultX<Value> {
     let b = &v["config"]["blank"];
     if b.is_object() && b["included"] != false && layers::populated(g, &v["config"]) {
         let xy = mount::stock(Some(b), pose.offset)?;
-        o["g54"] = json!([mount::WCS[0] + xy[0], mount::WCS[1] + xy[1]]);
+        if cfg!(feature = "native-preview") {
+            // Hub moves the stock only. A placement offset is not a work offset.
+            o["stockOffsetXY"] = json!(xy);
+        } else {
+            o["g54"] = json!([mount::WCS[0] + xy[0], mount::WCS[1] + xy[1]]);
+        }
     }
-    let card = inspect::describe(g, &v["config"], &parts, &pose)?;
+    let card = inspect::describe(viewer, g, config, &mut parts, &pose)?;
     for (k, value) in card.as_object().unwrap() {
         o[k] = value.clone();
     }
@@ -352,17 +383,22 @@ pub(super) fn save(viewer: &Viewer, v: &Value) -> ResultX<Value> {
     )?;
     Ok(json!({"saved":o}))
 }
+pub(super) fn saved(v: &Value) -> ResultX<Value> {
+    let plans = list()?;
+    let row = plans["plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == v["id"] && p["signature"] == v["signature"])
+        .ok_or("方案已变更，请先刷新")?;
+    Ok(row.clone())
+}
+#[cfg(not(feature = "native-preview"))]
 impl Viewer {
     pub fn switch_plan(&self, payload: &str, session: &Session) -> ResultX<String> {
         let v: Value = serde_json::from_str(payload)?;
         ensure(v["confirmed"] == true, "请确认隔离机床")?;
-        let plans = list()?;
-        let row = plans["plans"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|p| p["id"] == v["id"] && p["signature"] == v["signature"])
-            .ok_or("方案已变更，请先刷新")?;
+        let row = &saved(&v)?;
         let g = model(row)?;
         let cfg = &row["config"];
         let b = &cfg["blank"];
@@ -378,6 +414,7 @@ impl Viewer {
         tmp.prepare(&args.to_string(), session)
     }
 }
+#[cfg(not(feature = "native-preview"))]
 pub(crate) fn active(id: &str) -> Option<(Value, Value)> {
     if !mount::good_id(id) {
         return None;
@@ -439,27 +476,90 @@ fn example() -> Value {
     item["id"] = json!(store::sha(b"WM100FX_Example_H35"));
     item["demo"] = json!(true);
     let xy = mount::fixture_delta(0., 0.);
-    item["g54"] = json!([mount::WCS[0] + xy[0], mount::WCS[1] + xy[1]]);
+    if cfg!(feature = "native-preview") {
+        item["stockOffsetXY"] = json!(xy);
+    } else {
+        item["g54"] = json!([mount::WCS[0] + xy[0], mount::WCS[1] + xy[1]]);
+    }
     item
 }
+pub(super) fn selected_record(v: &Value) -> ResultX<Value> {
+    let row = saved(v)?;
+    ensure(
+        row["label"] == v["priorLabel"],
+        "方案已更名，请刷新后重试。",
+    )?;
+    ensure(row["removable"] == true, "原厂预设不能修改。")?;
+    Ok(row)
+}
+
+#[cfg(feature = "native-preview")]
+pub(super) fn rename_plan(v: &Value) -> ResultX<Value> {
+    let mut row = selected_record(v)?;
+    let label = checked_label(v)?;
+    if row["demo"] == true {
+        let mut data = index()?;
+        data["demoName"] = json!(label);
+        store_index(&data)?;
+    } else {
+        ensure(row["source"] == "本机方案", "历史装配请另存为本机方案。")?;
+        let key = row["id"].as_str().ok_or("方案编号缺失")?;
+        ensure(mount::good_id(key), "方案编号无效")?;
+        let path = dir()?.join(format!("WM100FX_{key}.json"));
+        let mut file = json_file(&path)?;
+        ensure(
+            file["id"] == key
+                && file["signature"] == row["signature"]
+                && file["label"] == row["label"]
+                && signature(&file) == row["signature"],
+            "方案已更新，请刷新。",
+        )?;
+        file["label"] = json!(label);
+        replace(&path, &serde_json::to_vec(&file)?)?;
+    }
+    row["label"] = json!(label);
+    Ok(row)
+}
+
+pub(super) fn discard(row: &Value) -> ResultX<Value> {
+    let key = row["id"]
+        .as_str()
+        .filter(|id| mount::good_id(id))
+        .ok_or("方案编号无效")?;
+    if row["source"] == "本机方案" {
+        let root = dir()?;
+        let p = root.join(format!("WM100FX_{key}.json"));
+        let file = json_file(&p)?;
+        ensure(
+            file["id"] == key
+                && file["signature"] == row["signature"]
+                && file["label"] == row["label"],
+            "方案已更新，请先刷新。",
+        )?;
+        let bin = root.parent().unwrap().join("Trash");
+        fs::create_dir_all(&bin)?;
+        store::tree(&bin)?;
+        let target = bin.join(format!("WM100FX_{}_{}.json", key, nonce()?));
+        ensure(!target.try_exists()?, "无法归档旧版配置")?;
+        fs::rename(&p, &target)?;
+    } else {
+        let mut data = index()?;
+        data["removedPlans"][key] = json!(true);
+        store_index(&data)?;
+    }
+    Ok(json!({"removed":true,"id":key}))
+}
+
 fn manage(session: &Session, cmd: &str, v: &Value) -> ResultX<Value> {
     ensure(session.active, "插件未启用")?;
     let key = v["id"]
         .as_str()
         .filter(|s| mount::good_id(s))
         .ok_or("无效的记录编号")?;
-    let state = list()?;
+    #[cfg(not(feature = "native-preview"))]
     if cmd == "placement.deletePlan" {
         ensure(v["confirmed"] == true, "请确认删除方案")?;
-        let row = state["plans"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|o| {
-                o["id"] == key && o["signature"] == v["signature"] && o["label"] == v["priorLabel"]
-            })
-            .ok_or("方案已发生变化，请刷新。")?;
-        ensure(row["removable"] == true, "原厂预设不能删除。")?;
+        let row = selected_record(v)?;
         ensure(session.status.backup, "请等待夹具检查完成。")?;
         let active_id = &session.status.selection;
         if session.status.watch.is_some() {
@@ -469,29 +569,9 @@ fn manage(session: &Session, cmd: &str, v: &Value) -> ResultX<Value> {
                 "此方案正在使用，请先切换到其他方案。",
             )?;
         }
-        if row["source"] == "本机方案" {
-            let root = dir()?;
-            let p = root.join(format!("WM100FX_{key}.json"));
-            let file = json_file(&p)?;
-            ensure(
-                file["id"] == key
-                    && file["signature"] == v["signature"]
-                    && file["label"] == v["priorLabel"],
-                "方案已更新，请先刷新。",
-            )?;
-            let bin = root.parent().unwrap().join("Trash");
-            fs::create_dir_all(&bin)?;
-            store::tree(&bin)?;
-            let target = bin.join(format!("WM100FX_{}_{}.json", key, nonce()?));
-            ensure(!target.try_exists()?, "无法归档旧版配置")?;
-            fs::rename(&p, &target)?;
-        } else {
-            let mut data = index()?;
-            data["removedPlans"][key] = json!(true);
-            store_index(&data)?;
-        }
-        return Ok(json!({"removed":true,"id":key}));
+        return discard(&row);
     }
+    let state = list()?;
     let mut data = index()?;
     let asset = state["assets"]
         .as_array()

@@ -64,11 +64,17 @@ fn install(cache: &Path, mut bytes: impl FnMut(&str) -> ResultX<Vec<u8>>) -> Res
 }
 
 fn from_package(path: &Path, cache: &Path) -> ResultX<Engine> {
-    let raw = store::read(path)?;
-    ensure(
-        store::sha(&raw) == ZIP_SHA,
-        "官方 STEP 转换包版本不匹配或文件已损坏。",
-    )?;
+    #[cfg(feature = "native-preview")]
+    let raw = store::pinned_resource(path, ZIP_SHA)?;
+    #[cfg(not(feature = "native-preview"))]
+    let raw = {
+        let data = store::read(path)?;
+        ensure(
+            store::sha(&data) == ZIP_SHA,
+            "官方 STEP 转换包版本不匹配或文件已损坏。",
+        )?;
+        data
+    };
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(raw))?;
     install(cache, |name| {
         let mut data = Vec::new();
@@ -85,6 +91,9 @@ pub(crate) fn engine() -> ResultX<Engine> {
         .map_err(|_| "STEP 组件初始化中断，请重启 Hub。")?;
     // STEP conversion only needs the host directory. A backup or a pending
     // recovery must not be opened as a side effect of looking up a converter.
+    #[cfg(feature = "native-preview")]
+    let hub = platform::resource_directory()?;
+    #[cfg(not(feature = "native-preview"))]
     let hub = platform::hub_directory(&std::env::current_exe()?)?;
     let cache = library()?.parent().unwrap().join("Engine-1.0.0-a238d65c");
     fs::create_dir_all(&cache)?;

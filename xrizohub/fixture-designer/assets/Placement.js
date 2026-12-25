@@ -54,6 +54,13 @@ function prepare(raw) {
                 throw new Error("夹持基准面记录无效，请重新选面")
             values.seat=JSON.parse(JSON.stringify(raw.seat))
         }
+        if (raw.contacts != null) {
+            if (!Array.isArray(raw.contacts) || ![2,3].includes(raw.contacts.length) ||
+                raw.contacts.some(f=>!f || !f.owner || !Number.isInteger(f.face) || f.face<0))
+                throw new Error("夹持接触面记录无效，请重新选面")
+            // Persist mesh references only. Rust resolves the assembled distance.
+            values.contacts=raw.contacts.map(f=>({owner:JSON.parse(JSON.stringify(f.owner)),face:f.face}))
+        }
         if (raw.blank != null) {
             var b = raw.blank
             if (["center","fixture","manual"].indexOf(b.mode)<0 || typeof b.round!=="boolean")
@@ -65,6 +72,13 @@ function prepare(raw) {
                     throw new Error("请核对毛坯尺寸和支承高度")
                 stock[k] = Math.round(v*1000)/1000
                 if (["w","d","h"].indexOf(k)>=0 && stock[k]<=0) throw new Error("毛坯尺寸过小")
+            }
+            if(b.stockRefBottomZ != null) {
+                if(values.seat)throw new Error("请仅保留点选面或手动底座偏移")
+                stock.stockRefBottomZ=Math.round(decimal(b.stockRefBottomZ,"底面相对底座顶面",1500)*1000)/1000
+                // The base is measured from exported f32 vertices. Keep sub-micron
+                // rounding here so the exported relative offset stays exact.
+                stock.support=Math.round(Number(b.support)*1000000)/1000000
             }
             if(typeof b.included==="boolean")stock.included=b.included
             values.blank=stock

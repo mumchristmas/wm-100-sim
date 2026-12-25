@@ -13,19 +13,48 @@ Rectangle {
     readonly property color teal:"#067669"
     readonly property color line:"#d7e3e8"
     readonly property int inset:width<470?10:width<800?16:24
-    readonly property string collisionStatus:"夹具碰撞检测仍需实测验证"
+    property string pluginVersion:""
+    readonly property string collisionStatus:nativeMode?"仅供离线仿真":"夹具碰撞检测仍需实测验证"
     readonly property string demoWarning:"技术演示 · "+collisionStatus+"。即使仿真未报警，也可能发生碰撞。请勿据此进行实际加工。"
     property int tab:0
     property string phase:"starting"
-    property string detail:"正在核对原厂夹具…"
+    property string detail:"正在核对 Hub 和夹具…"
     property string problem:""
     property bool backed:false
+    property bool nativeMode:false
+    property bool nativeReady:false
+    property bool release133:false
+    readonly property bool canUse:nativeMode?nativeReady:backed
+    property var nativeResult:null
+    property var exportPlan:null
+    property string exporting:""
+    property string syncNote:""
+    property string pendingPose:""
+    function showSync(m){
+        if(!nativeMode || !m.sync)return
+        syncNote=""
+        if(m.sync.synced){
+            syncNote="「"+m.sync.name+"」已写入 Hub 夹具库。请在「机床仿真 → 切换夹具」中选择，建坯后核对最终爪位。"
+            const projected=m.sync.fit
+            const gap=projected?(work.fitWarning(projected)?work.fitNotice(projected,(m.saved && m.saved.config && m.saved.config.layers) || []).split("\n").pop():""):m.sync.gapHint
+            const note=[work.checkMismatch(m.sync.contactSize,projected)?contactMessage(m.sync):"",m.sync.review,gap].filter(Boolean).join(" ")
+            if(note)problem=syncNote+"\n"+note
+        }else{
+            const prev=m.sync.state && m.sync.state.status==="older"
+            problem=(prev?"已存本机，Hub 仍是上一版。":"已存本机，未同步。")+(m.sync.message||"请核对方案。")
+        }
+    }
+    function contactMessage(data){
+        if(!data || !Number.isFinite(data.contactSize))return ""
+        return work.checkMessage(data.contactSize,data.fit)
+    }
+    function hubState(p){return nativeMode && p && p.hub ? p.hub.status : "local"}
     property bool mounted:false
     property bool restartRequired:false
     property bool restarting:false
     property string restartError:""
     function restartHub(){
-        if(waiting || blocked || !restartRequired || !bridge)return
+        if(nativeMode || waiting || blocked || !restartRequired || !bridge)return
         restarting=true;restartError="";attempts=0
         send("fixture.restart",{active:active,confirmed:true})
     }
@@ -59,24 +88,25 @@ Rectangle {
         pendingRecord=JSON.parse(JSON.stringify(row))
         action=op
         if(library.opened)library.close()
-        if(op==="renameAsset")renameEdit.text=row.label
+        const renaming=op==="renameAsset" || op==="renamePlan"
+        if(renaming)renameEdit.text=row.label
         recordDialog.open()
-        if(op==="renameAsset"){renameEdit.forceActiveFocus();renameEdit.selectAll()}
+        if(renaming){renameEdit.forceActiveFocus();renameEdit.selectAll()}
     }
     function submitRecord(){
         if(writing || !pendingRecord)return
         const p=pendingRecord
-        if(action==="renameAsset" && !renameEdit.text.trim())return
-        writing=true
+        if(recordDialog.rename && !renameEdit.text.trim())return
+        writing=true;syncNote=""
         recordDialog.close()
-        send("placement."+action,{id:action==="deletePlan"?p.id:p.key,confirmed:true,priorLabel:p.label,
+        send("placement."+action,{id:recordDialog.plan?p.id:p.key,confirmed:true,priorLabel:p.label,
             signature:p.signature,revision:p.revision,label:renameEdit.text.trim()})
     }
     property int skipped:0
     property int attempts:0
     readonly property bool factory:backed && !mounted && active==="factory"
     readonly property var live:plans.find(p=>isLive(p)) || null
-    readonly property string now:waiting?"正在核对…":!backed?"需检查":factory?"原厂方案":live?live.label:active==="h35"?"H35 示例":planKey?"已挂载的旧版本":"历史装配"
+    readonly property string now:waiting?"正在核对…":nativeMode?(nativeReady?("原生夹具"+(pluginVersion?" · v"+pluginVersion:"")):"仅预览"):!backed?"需检查":factory?"原厂方案":live?live.label:active==="h35"?"H35 示例":planKey?"已挂载的旧版本":"历史装配"
     readonly property bool blocked:work.loadingFile || writing || restarting
     function isLive(p){return mounted && ((planKey===p.id && planSignature===p.signature)||(!planKey && !!p.assembly && active===p.assembly))}
     function card(key){return cards.find(c=>c.id===key)||null}
@@ -88,7 +118,7 @@ Rectangle {
     function dimensions(p){
         const b=p.config.blank
         if(!b || b.included===false)return "尚未放置毛坯"
-        return (b.round?"Ø"+b.w:b.w+" × "+b.d)+" × "+b.h+" mm"
+        return (nativeMode?"参考毛坯  ":"")+(b.round?"Ø"+b.w:b.w+" × "+b.d)+" × "+b.h+" mm"
     }
     function location(p){
         const b=p.config.blank
@@ -100,7 +130,7 @@ Rectangle {
     function send(name,data){if(bridge)bridge.invokeCommand(name,JSON.stringify(data||{}))}
     function refresh(){send("placement.catalog")}
     function fixtureCommand(action){
-        if(action!=="status"){phase="busy";attempts=0;problem="";detail="正在校验备份与装配…"}
+        if(action!=="status"){phase="busy";attempts=0;problem="";detail=nativeMode?"正在核对 Hub 组件…":"正在校验备份与装配…"}
         send("fixture."+action)
     }
     function scrollStart(){page.contentItem.contentY=0}
@@ -115,7 +145,7 @@ Rectangle {
     }
     function edit(entry,which){
         if(blocked)return
-        problem=""
+        problem="";syncNote=""
         work.openPlan(JSON.parse(JSON.stringify(entry)))
         tab=which
         Qt.callLater(scrollStart)
@@ -129,14 +159,15 @@ Rectangle {
     // Review older snapshots without modifying their saved label, config or signature.
     property var cardCache:({})
     property var reviewing:null
-    function cacheKey(p){return p.id + "/" + p.signature}
+    readonly property int cardRevision: nativeMode?(release133?4:5):2
+    function cacheKey(p){return cardRevision+"/"+p.id+"/"+p.signature}
     function needsReview(p) {
-        return p && !p.legacy && !p.template && !p.demo && p.cardRevision!==2
+        return p && !p.legacy && !p.template && !p.demo && p.cardRevision!==cardRevision
                 && (!!p.thumb || (!!p.config.blank && !!p.config.layers))
     }
     function withReview(p) {
         const review=cardCache[cacheKey(p)]
-        return review && p.cardRevision!==2 ? Object.assign({},p,review) : p
+        return review && p.cardRevision!==cardRevision ? Object.assign({},p,review) : p
     }
     function checkNext(){
         if(reviewing || !bridge || waiting || blocked || tab!==0 || large.visible)return
@@ -158,7 +189,7 @@ Rectangle {
         if(!reviewing)return
         if(m.busy){reviewPoll.restart();return}
         const p=reviewing
-        const r=m.review || {cardRevision:2,needsEdit:true,reason:"检查失败",issue:m.error || "请检查本机元件库"}
+        const r=m.review || {cardRevision:root.cardRevision,needsEdit:true,reason:"检查失败",issue:m.error || "请检查本机元件库"}
         cardCache[cacheKey(p)]=r
         if(large.visible && large.item && cacheKey(large.item)===cacheKey(p)){large.item=withReview(p);large.request()}
         reviewing=null
@@ -169,24 +200,73 @@ Rectangle {
         return !!p.needsEdit || !p.config.blank || p.config.blank.included===false || !!p.legacy
             || (["vise","table"].indexOf(p.model)>=0 && !(p.config.layers && p.config.layers.length))
     }
+    function missingJaws(p){
+        return nativeMode && ["table","vise","step"].indexOf(p.model)>=0 &&
+            !(p.config.layers || []).some(l=>l.motion && l.motion.groups)
+    }
     function statusText(p) {
         if(isLive(p))return useLabel
         if(needsReview(p))return "复核中…"
+        if(nativeMode && hubState(p)==="older")return "Hub 仍是上一版"
+        if(nativeMode && hubState(p)==="conflict")return "文件已变动"
+        if(nativeMode && hubState(p)==="unavailable")return "待核对"
         if(needsWork(p))return p.reason || (!p.config.blank || p.config.blank.included===false?"缺少毛坯":"待装配")
+        if(missingJaws(p))return "待分组"
+        if(nativeMode){
+            if(hubState(p)==="synced")return p.demo?"H35 · 已入库":"已写入夹具库"
+            if(hubState(p)==="pending")return "同步未完成"
+            if(hubState(p)==="missing")return "Hub 文件缺失"
+            if(p.demo)return "H35 示例"
+            return "仅本机"
+        }
         return p.id===planKey?"有更新":p.demo?"H35 示例":p.id===recent?"已保存":"可载入"
     }
     function loadLabel(p){
         if(isLive(p))return useLabel
         if(needsReview(p))return "复核中"
+        if(nativeMode){
+            if(exporting===p.id)return "同步中…"
+            if(p.template)return "先核对"
+            if(needsWork(p))return "待完善"
+            if(missingJaws(p))return "设卡爪"
+            return hubState(p)==="synced"?"使用说明":hubState(p)==="local"?"同步至 Hub":"重试同步"
+        }
         if(!needsWork(p))return p.id===planKey?"更新载入":"载入"
         return "载入"
     }
     function primaryAction(p){
         if(isLive(p)||needsReview(p)||blocked||waiting)return
-        if(needsWork(p))edit(p,["缺少毛坯","未贴合台面"].indexOf(p.reason)>=0?1:2)
-        else ask(p)
+        if(nativeMode && p.template){
+            edit(p,1)
+            problem="旧预设没有记录原始料宽。请核对尺寸并另存为本机方案。"
+        }else if(needsWork(p))edit(p,["缺少毛坯","未贴合台面"].indexOf(p.reason)>=0?1:2)
+        else if(missingJaws(p)){
+            edit(p,2)
+            problem="原生夹具需要一个固定底座和两爪或三爪。请选中元件，点「卡爪分组」。固定件可点「导出配置」保存 ZIP。"
+        }else ask(p)
     }
-    function ask(entry){candidate=entry;confirm.open()}
+    function ask(entry){
+        if(!nativeMode){candidate=entry;confirm.open();return}
+        if(!entry || !nativeReady || blocked || waiting)return
+        problem="";syncNote="";exportPlan=entry
+        if(hubState(entry)==="synced"){
+            nativeResult={name:entry.hub.name,blank:entry.config.blank,gapHint:entry.hub.gapHint,
+                          jaws:entry.hub.jaws,review:entry.hub.review,fit:entry.fit,contactSize:entry.contactSize,
+                          image:photo(entry)}
+            nativeDone.open()
+            return
+        }
+        syncNow()
+    }
+    function syncNow(){
+        if(!exportPlan || blocked || !nativeReady)return
+        writing=true;exporting=exportPlan.id
+        send("placement.native",{id:exportPlan.id,signature:exportPlan.signature,label:exportPlan.label})
+    }
+    Timer{
+        id:nativePoll;interval:70
+        onTriggered:if(root.writing)root.send("placement.nativePoll")
+    }
     function createFrom(card){
         if(blocked)return
         fromPreset=card.id
@@ -204,8 +284,9 @@ Rectangle {
         naming.close()
         createdPreset=fromPreset!==""
         if(createdPreset){design(fromPreset);fromPreset=""}
-        writing=true
-        work.request("savePlan",{config:work.pose,label:label,update:update?editing.id:null,prior:update?editing.signature:null})
+        writing=true;problem="";syncNote="";pendingPose=JSON.stringify(work.pose)
+        work.request("savePlan",{config:work.pose,label:label,update:update?editing.id:null,
+            prior:update?editing.signature:null,priorLabel:update?editing.label:null})
     }
     Timer{
         interval:root.waiting?320:4000
@@ -224,10 +305,16 @@ Rectangle {
             let m
             try{m=typeof json==="string"?JSON.parse(json):json}catch(_){return}
             if(!m)return
+            if(m.busy && ["placement.native","placement.savePlan","placement.renamePlan","placement.deletePlan"].indexOf(m.topic)>=0){
+                nativePoll.restart()
+                return
+            }
             if(m.topic==="wm100.fixture"){
+                root.pluginVersion=m.version||""
+                root.release133=m.release133===true;root.nativeMode=m.native===true;root.nativeReady=m.nativeReady===true
                 root.attempts=0;root.detail=m.message;root.mounted=!!m.mounted;root.backed=!!m.backup
                 root.active=m.active||"";root.planKey=m.planKey||"";root.planSignature=m.planSignature||""
-                root.restartRequired=m.restartRequired===true
+                root.restartRequired=!root.nativeMode && m.restartRequired===true
                 root.restarting=m.restarting===true
                 root.restartError=m.restartError||""
                 root.phase=m.phase
@@ -242,6 +329,13 @@ Rectangle {
                 root.receiveReview(m)
             }else if(m.topic==="placement.inspect"){
                 large.receive(m)
+            }else if(m.topic==="placement.renamePlan"){
+                root.writing=false
+                if(m.error){root.problem=m.error;root.refresh();return}
+                if(root.editing && root.editing.id===m.id)
+                    root.editing=Object.assign({},root.editing,{label:m.label})
+                root.showSync(m)
+                root.refresh()
             }else if(["placement.renameAsset","placement.deleteAsset","placement.deletePlan"].indexOf(m.topic)>=0){
                 root.writing=false
                 if(m.error){root.problem=m.error;root.refresh();return}
@@ -251,6 +345,10 @@ Rectangle {
                         work.ready=false;work.resetPreview()
                     }
                     root.recent=""
+                    if(root.nativeMode){
+                        root.problem=m.message||""
+                        root.syncNote=m.withdrawn?"已从 Hub 夹具库移除对应方案。正在使用的仿真请另选夹具。":""
+                    }
                 }else{
                     if(m.label && work.imported && work.imported.key===m.id)
                         work.imported=Object.assign({},work.imported,{label:m.label})
@@ -262,9 +360,20 @@ Rectangle {
             }else if(m.topic==="placement.savePlan"){
                 root.writing=false
                 if(m.error){root.problem=m.error;return}
-                root.editing=m.saved;root.recent=m.saved.id;work.lastSaved=JSON.stringify(work.pose);root.problem=""
-                if(root.createdPreset){root.createdPreset=false;root.refresh()}
-                else root.go(0)
+                root.editing=m.saved;root.recent=m.saved.id;work.lastSaved=root.pendingPose;root.problem=""
+                root.showSync(m)
+                if(root.createdPreset){
+                    root.createdPreset=false
+                    if(m.saved.model==="table" && !m.saved.config.blank)root.problem=""
+                    root.refresh()
+                }else root.go(0)
+            }else if(m.topic==="placement.native"){
+                if(!root.exporting)return
+                nativePoll.stop()
+                root.exporting="";root.writing=false
+                root.refresh()
+                if(m.error){root.problem=m.error;return}
+                root.nativeResult=m;nativeDone.open()
             }else if(m.topic==="placement.export"){
                 if(m.error)root.problem=m.error
                 else {root.outputPath=m.path;exported.open()}
@@ -337,7 +446,7 @@ Rectangle {
             }
             Item{visible:root.width>=600;Layout.fillWidth:true}
             Item{ id:demoSlot;visible:!header.stacked;Layout.preferredWidth:demoNote.implicitWidth;Layout.rightMargin:6 }
-            Rectangle{visible:root.width>=600;width:8;height:8;radius:4;color:root.restartRequired?"#c47519":root.backed?"#1ba67e":"#d99643"}
+            Rectangle{visible:root.width>=600;width:8;height:8;radius:4;color:root.restartRequired?"#c47519":root.canUse?"#1ba67e":"#d99643"}
             LabelText{visible:root.width>=600;text:root.now;Layout.minimumWidth:0;Layout.maximumWidth:Math.min(300,root.width*.25);elide:Text.ElideRight}
         }
         Row{
@@ -418,12 +527,15 @@ Rectangle {
                 background:Rectangle{radius:8;color:"white";border.color:root.line}
                 onActivated:function(i){root.edit(root.plans[i],root.tab)}
             }
-            Btn{visible:root.tab===2;objectName:"export";text:"导出";enabled:work.canSave;onClicked:work.request("export",{config:work.pose})}
-            Btn{objectName:"savePlan";text:root.width<415?"保存":"保存方案";primary:true;enabled:work.canSave && !root.blocked;onClicked:root.askSave()}
+            Btn{visible:root.tab===2;objectName:"export";text:root.nativeMode?"导出配置":"导出";enabled:work.canSave && !root.blocked;onClicked:work.request("export",{config:work.pose})}
+            Btn{objectName:"savePlan";text:root.nativeMode && root.writing?"同步中…":root.width<415?"保存":"保存方案";primary:true;enabled:work.canSave && !root.blocked;onClicked:root.askSave()}
         }
         LabelText{
-            visible:text!=="";Layout.fillWidth:true;Layout.topMargin:5;wrapMode:Text.Wrap;color:"#ac4216"
-            text:root.problem || (root.tab!==0 ? (work.issue || work.note) : "")
+            objectName:"syncNotice"
+            visible:text!=="";Layout.fillWidth:true;Layout.topMargin:5;wrapMode:Text.Wrap;color:status?root.teal:"#ac4216"
+            readonly property bool status:root.nativeMode && !root.problem && (root.writing || (root.tab===0 && !!root.syncNote))
+            text:root.problem || (root.nativeMode && root.writing?"正在保存并核对 Hub 夹具库…":
+                  root.tab!==0 ? (work.issue || work.note) : root.syncNote)
         }
     }
 
@@ -443,6 +555,7 @@ Rectangle {
                 readonly property bool draft:root.needsWork(entry)
                 readonly property bool pending:root.needsReview(entry)
                 readonly property bool updated:!current && root.planKey===entry.id
+                readonly property bool canRename:root.nativeMode && (entry.source==="本机方案" || !!entry.demo)
                 readonly property bool compact:width<340
                 width:Math.max(1,Math.floor((grid.width-grid.columnSpacing*(grid.columns-1))/grid.columns))
                 height:thumb.height+141
@@ -457,8 +570,9 @@ Rectangle {
                     LabelText{visible:!root.photo(tile.entry);anchors.centerIn:parent;text:"STEP / STL";font.weight:Font.DemiBold}
                     Tag{
                         x:8;y:8;text:root.statusText(tile.entry)
-                        quiet:tile.pending || (tile.draft && !tile.current)
-                        color:tile.pending?"#e3ebf1":quiet?"#fff1dc":"#d6f3e9"
+                        quiet:tile.pending || (tile.draft && !tile.current) ||
+                            (root.nativeMode && ["local","older","conflict","unavailable","pending","missing"].indexOf(root.hubState(tile.entry))>=0)
+                        color:tile.pending?"#e3ebf1":quiet?(tile.draft||root.hubState(tile.entry)!=="local"?"#fff1dc":"#e7eef4"):"#d6f3e9"
                     }
                     Rectangle{
                         anchors.right:parent.right;anchors.top:parent.top;anchors.margins:8
@@ -473,8 +587,15 @@ Rectangle {
                     }
                 }
                 Heading{
-                    x:14;y:thumb.height+19;width:parent.width-28;height:23
-                    elide:Text.ElideMiddle;text:tile.entry.label;font.pixelSize:16
+                    x:14;y:thumb.height+19;width:parent.width-28-(tile.canRename?60:0);height:23
+                    objectName:"planTitle"+tile.index
+                    elide:Text.ElideMiddle;text:root.hubState(tile.entry)==="synced"?tile.entry.hub.name:tile.entry.label;font.pixelSize:16
+                }
+                Btn{
+                    visible:tile.canRename;objectName:"renamePlan"+tile.index;text:"重命名";link:true
+                    x:tile.width-width-8;y:thumb.height+16;width:59;height:29
+                    enabled:!root.waiting && root.canUse && !root.blocked
+                    onClicked:root.manage("renamePlan",tile.entry)
                 }
                 LabelText{
                     x:14;y:thumb.height+44;width:parent.width-28;height:20;elide:Text.ElideRight
@@ -482,14 +603,16 @@ Rectangle {
                 }
                 LabelText{
                     x:14;y:thumb.height+65;width:parent.width-28;height:19;elide:Text.ElideRight;font.pixelSize:12
-                    text:tile.entry.issue || root.location(tile.entry)+(tile.entry.config.blank && tile.entry.config.blank.included!==false?(tile.entry.config.seat?"   ·   基准面 Z ":"   ·   承托 ")+Number(Number(tile.entry.config.blank.support || 0).toFixed(3))+" mm":"")
-                    color:tile.entry.issue?"#9e481e":root.muted
+                    readonly property var forecast:root.nativeMode && tile.entry.fit || null
+                    readonly property bool gap:root.hubState(tile.entry)==="synced" && (forecast?work.fitWarning(forecast):!!(tile.entry.hub.gapHint || tile.entry.hub.review))
+                    text:tile.entry.issue || (forecast && Number.isFinite(forecast.opening)?(forecast.groupCount===3?"预估内切直径 ":"预估净距 ")+work.fitMm(forecast.opening)+(gap?"   ·   "+work.fitAlert(forecast):""):gap?"请在「使用说明」中复核爪位":root.location(tile.entry)+(tile.entry.config.blank && tile.entry.config.blank.included!==false?(tile.entry.config.seat?"   ·   基准面 Z ":"   ·   承托 ")+Number(Number(tile.entry.config.blank.support || 0).toFixed(3))+" mm":""))
+                    color:tile.entry.issue || gap?"#9e481e":root.muted
                 }
                 RowLayout{
                     x:10;y:tile.height-46;width:tile.width-20;spacing:tile.compact?4:7
                     Btn{
                         visible:!!tile.entry.removable;objectName:"deletePlan"+tile.index;text:"删除";link:true;danger:true
-                        enabled:!root.waiting && root.backed && !tile.current && !tile.updated
+                        enabled:!root.blocked && !root.waiting && root.canUse && !tile.current && !tile.updated
                         implicitWidth:42;onClicked:root.manage("deletePlan",tile.entry)
                     }
                     Btn{objectName:"design"+tile.index;Layout.fillWidth:true;Layout.minimumWidth:44;text:"设计";enabled:!tile.pending;onClicked:root.edit(tile.entry,2)}
@@ -497,7 +620,7 @@ Rectangle {
                     Btn{
                         objectName:"switch"+tile.index;Layout.fillWidth:true;Layout.preferredWidth:tile.compact?73:102;Layout.minimumWidth:64
                         text:root.loadLabel(tile.entry)
-                        primary:!tile.current;enabled:!tile.current && !tile.draft && !tile.pending && !root.blocked && root.backed && !root.waiting
+                        primary:!tile.current && root.hubState(tile.entry)!=="synced";enabled:!tile.current && !tile.draft && !tile.pending && !root.blocked && root.canUse && !root.waiting
                         onClicked:root.primaryAction(tile.entry)
                     }
                 }
@@ -526,18 +649,18 @@ Rectangle {
                             Layout.fillWidth:true;spacing:9
                             Heading{text:"原厂方案";font.pixelSize:18}
                             Tag{visible:root.factory;text:root.useLabel}
-                            LabelText{visible:oem.width>=540;text:"随毛坯形状和尺寸自动选型"}
+                            LabelText{visible:oem.width>=540;text:root.nativeMode?"选钳口新建方案，保存后自动同步":"随毛坯形状和尺寸自动选型"}
                             Item{Layout.fillWidth:true}
                             Btn{
                                 objectName:"factoryButton"
-                                visible:!root.factory
+                                visible:!root.nativeMode && !root.factory
                                 enabled:!root.waiting;text:root.waiting?"正在检查…":"恢复原厂"
                                 primary:true;onClicked:root.ask(null)
                             }
                         }
                         LabelText{
                             visible:oem.width<540;Layout.fillWidth:true
-                            text:"Hub 随毛坯形状和尺寸自动选型"
+                            text:root.nativeMode?"选择钳口新建方案":"Hub 随毛坯形状和尺寸自动选型"
                         }
                         GridLayout{
                             id:oemGrid;Layout.fillWidth:true;columns:width<536?2:4;rowSpacing:8;columnSpacing:9
@@ -565,7 +688,7 @@ Rectangle {
                         }
                         RowLayout{
                             Layout.fillWidth:true;spacing:8
-                            Rectangle{width:7;height:7;radius:4;color:root.restartRequired?"#c47519":root.backed?"#139c7d":"#db7825";Layout.alignment:Qt.AlignTop;Layout.topMargin:6}
+                            Rectangle{width:7;height:7;radius:4;color:root.restartRequired?"#c47519":root.canUse?"#139c7d":"#db7825";Layout.alignment:Qt.AlignTop;Layout.topMargin:6}
                             LabelText{
                                 Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12
                                 text:(root.mounted?root.now+"  ·  ":"")+root.detail
@@ -593,13 +716,13 @@ Rectangle {
                     text:(root.expanded?"收起旧库预设":"展开旧库预设")+"  ("+root.presets.length+")"
                     objectName:"presets";onClicked:root.expanded=!root.expanded
                 }
-                LabelText{visible:root.expanded && root.presets.length;Layout.fillWidth:true;wrapMode:Text.Wrap;text:"旧预设未记录毛坯，已填入参考尺寸。切换前请先核对。"}
+                LabelText{visible:root.expanded && root.presets.length;Layout.fillWidth:true;wrapMode:Text.Wrap;text:"旧预设未记录毛坯，已填入参考尺寸。使用前请先核对。"}
                 PlanGrid{visible:root.expanded && root.presets.length;entries:root.expanded?root.presets:[]}
                 LabelText{visible:root.skipped>0;Layout.fillWidth:true;wrapMode:Text.Wrap;text:"有 "+root.skipped+" 个配置无法读取，已保留原文件。";color:"#a24915"}
             }
             Position{
-                id:work;objectName:"work";visible:root.tab!==0;Layout.fillWidth:true;Layout.minimumWidth:0
-                controller:root;host:root.bridge;available:Math.max(0,page.availableHeight-24)
+                id:work;objectName:"work";enabled:!root.nativeMode || !root.writing;visible:root.tab!==0;Layout.fillWidth:true;Layout.minimumWidth:0
+                controller:root;host:root.bridge;nativeMode:root.nativeMode;available:Math.max(0,page.availableHeight-24)
             }
         }
     }
@@ -744,7 +867,7 @@ Rectangle {
                 Btn{text:"定位";implicitWidth:large.narrow?48:76;onClicked:{const p=large.item;large.close();root.edit(p,1)}}
                 Btn{
                     objectName:"previewLoad";text:large.item?root.loadLabel(large.item):"载入";primary:true
-                    enabled:!!large.item && root.backed && !root.isLive(large.item) && !root.needsReview(large.item) && !root.waiting && !large.error
+                    enabled:!!large.item && root.canUse && !root.isLive(large.item) && !root.needsReview(large.item) && !root.waiting && !large.error
                     onClicked:{const p=large.item;large.close();root.primaryAction(p)}
                 }
             }
@@ -772,7 +895,7 @@ Rectangle {
             }
             LabelText{
                 Layout.fillWidth:true;wrapMode:Text.Wrap
-                text:root.fromPreset==="table"?"给方案取个名字，然后从固定的 C 转盘和球规开始搭建。":root.fromPreset?"输入方案名称。创建后进入设计器，可按毛坯调整开口，原厂配置保持不变。":work.bare || !work.hasStock || work.hit || work.notSolid || Math.abs(work.clearance)>.001 ? "将保留当前装配。方案卡片会列出载入前需要处理的问题。" : "保留装配、夹具姿态和毛坯位置。保存后可在「夹具方案」里载入。"
+                text:root.fromPreset==="table"?"给方案取个名字，然后从固定的 C 转盘和球规开始搭建。":root.fromPreset?"输入方案名称。创建后进入设计器，可按毛坯调整开口，原厂配置保持不变。":work.bare || !work.hasStock || work.hit || work.notSolid || Math.abs(work.clearance)>.001 ? "将保留当前装配。方案卡片会列出需要处理的问题。" : root.nativeMode?"保存后自动同步至 Hub 夹具库。参考毛坯用于检查装配，请在 Hub 中按相同尺寸建坯。":"保留装配、夹具姿态和毛坯位置。保存后可在「夹具方案」里载入。"
             }
             RowLayout{
                 Layout.fillWidth:true;spacing:4
@@ -837,11 +960,11 @@ Rectangle {
     }
     Sheet{
         id:recordDialog
-        readonly property bool rename:root.action==="renameAsset"
-        readonly property bool plan:root.action==="deletePlan"
+        readonly property bool rename:root.action==="renameAsset" || root.action==="renamePlan"
+        readonly property bool plan:root.action==="deletePlan" || root.action==="renamePlan"
         contentItem:ColumnLayout{
             spacing:12
-            Heading{text:recordDialog.rename?"重命名元件":recordDialog.plan?"删除夹具方案":"从本机元件库删除"}
+            Heading{text:recordDialog.rename?(recordDialog.plan?"重命名方案":"重命名元件"):recordDialog.plan?"删除夹具方案":"从本机元件库删除"}
             LabelText{
                 visible:!recordDialog.rename;Layout.fillWidth:true;elide:Text.ElideMiddle;color:root.ink
                 text:root.pendingRecord?root.pendingRecord.label:""
@@ -855,9 +978,9 @@ Rectangle {
             }
             LabelText{
                 Layout.fillWidth:true;wrapMode:Text.Wrap
-                text:recordDialog.rename?"只修改元件库显示名称，原文件名保持不变。":recordDialog.plan?
-                    (root.pendingRecord && root.pendingRecord.demo?"从「我的方案」删除 H35 示例。设计器中的 H35 钳口和另存的方案都会保留。":
-                    "从「我的方案」移除这套配置。保留元件、原厂备份和其他方案。"):
+                text:recordDialog.rename?(recordDialog.plan?"新名称会随可用方案同步至 Hub，其他方案保持不变。":"只修改元件库显示名称，原文件名保持不变。"):recordDialog.plan?
+                    ((root.pendingRecord && root.pendingRecord.demo?"仅删除 H35 示例。保留钳口和另存的方案。":"删除本机共用方案。保留元件和其他方案。")+
+                    (root.nativeMode && root.hubState(root.pendingRecord)!=="local"?"将一并移除本插件写入且未被改动的 Hub 夹具包。":"")):
                     ((root.pendingRecord && root.pendingRecord.uses>0)?root.pendingRecord.uses+" 套已存方案引用此元件。":"")+"删除库记录后，已存方案仍能载入。原文件和模型缓存会保留。"
             }
             RowLayout{
@@ -933,10 +1056,88 @@ Rectangle {
         }
     }
     Sheet{
+        id:nativeDone;objectName:"nativeResult"
+        width:Math.min(495,root.width-16)
+        readonly property var data:root.nativeResult || ({})
+        readonly property bool compact:width<385
+        onAboutToShow:guide.contentItem.contentY=0
+        contentItem:ColumnLayout{
+            spacing:12
+            RowLayout{
+                Layout.fillWidth:true
+                Heading{text:"已写入 Hub 夹具库";font.pixelSize:19}
+                Item{Layout.fillWidth:true}
+                LabelText{visible:!nativeDone.compact;text:"请在仿真中选择";font.pixelSize:12}
+            }
+            Basic.ScrollView{
+                id:guide;Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumHeight:60
+                Layout.preferredHeight:instructions.implicitHeight;implicitHeight:instructions.implicitHeight
+                contentWidth:availableWidth;clip:true
+                Basic.ScrollBar.horizontal.policy:Basic.ScrollBar.AlwaysOff
+                ColumnLayout{
+                    id:instructions;width:Math.max(10,guide.availableWidth-6);spacing:10
+                    Rectangle{
+                        Layout.fillWidth:true;implicitHeight:Math.max(86,info.implicitHeight+22)
+                        radius:9;color:"#eff6f6"
+                        Image{
+                            id:sample;x:6;width:nativeDone.compact?68:115;height:parent.height-8;y:4
+                            source:nativeDone.data.image || "";fillMode:Image.PreserveAspectFit;cache:false
+                        }
+                        Column{
+                            id:info;x:sample.width+13;width:parent.width-x-10;spacing:4;anchors.verticalCenter:parent.verticalCenter
+                            Heading{width:parent.width;wrapMode:Text.WrapAnywhere;maximumLineCount:2;elide:Text.ElideMiddle;font.pixelSize:15;text:nativeDone.data.name || ""}
+                            LabelText{
+                                objectName:"nativeStock";width:parent.width;wrapMode:Text.Wrap;color:root.teal;font.weight:Font.DemiBold
+                                text:nativeDone.data.blank?(nativeDone.data.jaws===3?"三爪   ·   ":nativeDone.data.jaws===2?"双爪   ·   ":"")+root.dimensions({config:nativeDone.data}):""
+                            }
+                        }
+                    }
+                    LabelText{
+                        Layout.fillWidth:true;wrapMode:Text.Wrap;color:root.ink;font.weight:Font.DemiBold
+                        text:"机床仿真   →   切换夹具   →   确定"
+                    }
+                    LabelText{
+                        Layout.fillWidth:true;wrapMode:Text.Wrap;lineHeight:1.32
+                        text:"写入夹具库不会切换当前仿真。停止仿真后按名称和编号选择，已打开的清单需重新打开。"
+                    }
+                    LabelText{
+                        Layout.fillWidth:true;wrapMode:Text.Wrap;lineHeight:1.24
+                        objectName:"nativeStockNotice"
+                        text:"切换会重置仿真。毛坯仅供装配检查，请在 Hub 加载程序后按参考尺寸建坯。"
+                    }
+                    LabelText{
+                        objectName:"nativeGap";Layout.fillWidth:true;wrapMode:Text.Wrap;visible:!!text
+                        text:nativeDone.data.fit?work.fitNotice(nativeDone.data.fit,(root.exportPlan && root.exportPlan.config.layers)||[]):nativeDone.data.gapHint || ""
+                        color:nativeDone.data.fit && !work.fitWarning(nativeDone.data.fit)?root.teal:"#9b4413";font.weight:Font.DemiBold
+                    }
+                    LabelText{
+                        objectName:"nativeCaution";Layout.fillWidth:true;wrapMode:Text.Wrap;lineHeight:1.24;color:"#91470c"
+                        text:root.contactMessage(nativeDone.data)+(nativeDone.data.review || "建坯预估不能判定夹紧或碰撞。请在仿真中复核。")+" 毛坯偏移时 G54 XY 保持不变。"
+                    }
+                }
+            }
+            RowLayout{
+                Layout.fillWidth:true;spacing:7
+                Btn{objectName:"resyncNative";link:true;text:"重新同步";onClicked:{nativeDone.close();root.syncNow()}}
+                Btn{
+                    objectName:"nativeAdjust";link:true;text:"查看装配"
+                    visible:!!(nativeDone.data.fit || nativeDone.data.gapHint || nativeDone.data.review) && !!root.exportPlan && (!work.ready || work.saved)
+                        && (root.exportPlan.config.layers || []).some(p=>!!p.motion)
+                    onClicked:{
+                        nativeDone.close()
+                        root.edit(root.exportPlan,1)
+                    }
+                }
+                Item{Layout.fillWidth:true}
+                Btn{objectName:"nativeClose";primary:true;text:"完成";onClicked:nativeDone.close()}
+            }
+        }
+    }
+    Sheet{
         id:exported
         contentItem:ColumnLayout{
             spacing:12
-            Heading{text:"已导出装配包"}
+            Heading{text:root.nativeMode?"配置已导出":"已导出装配包"}
             LabelText{objectName:"exportCollisionNotice";Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#933b0e";font.weight:Font.DemiBold;text:root.demoWarning}
             LabelText{Layout.fillWidth:true;wrapMode:Text.Wrap;text:(work.kit && work.kind!=="table"?"另含独立夹具 STEP。":"")+"原件、装配配置及定位后的 STL 已打包。毛坯单独存放。"}
             TextEdit{id:pathBox;Layout.fillWidth:true;readOnly:true;selectByMouse:true;wrapMode:TextEdit.WrapAnywhere;text:root.outputPath;color:root.ink;font.pixelSize:13}

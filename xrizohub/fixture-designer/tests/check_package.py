@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -69,33 +70,70 @@ def check_views(bridge):
 def check(path):
     with tempfile.TemporaryDirectory() as temp, ZipFile(path) as z:
         assert z.testzip() is None
-        for rel in ("manifest.xml", "assets/main.qml", "assets/Position.qml",
+        manifest = ET.fromstring(z.read("manifest.xml"))
+        name = manifest.findtext("name")
+        native = name == "wm_fixture_native"
+        assert native or name == "wm_fixture_designer"
+        assert path.name == f"{name}-win32-x64-{manifest.findtext('version')}.xrext"
+        assert manifest.findtext("runtime/library") == name + ".dll"
+        assert manifest.findtext("pluginUid") == ("1483522092" if native else "1483522091")
+        assert z.read("manifest.xml") == (ROOT / ("manifest-native.xml" if native else "manifest.xml")).read_bytes()
+        assert len(z.namelist()) == len(set(z.namelist()))
+        for rel in ("assets/main.qml", "assets/Position.qml",
                     "assets/Placement.js", "assets/Handles.qml", "assets/JawControl.qml"):
             assert z.read(rel) == (ROOT / rel).read_bytes()
         for key, src in MASTERS.items():
             assert z.read(f"assets/examples/WM100FX_{key}.step") == src.read_bytes()
         for key, count in (("H35_Vise_30", 7), ("Thin_Vise_30", 7), ("C_Table", 1), ("Gauge", 1)):
             assert len(read(z.read(f"assets/examples/WM100FX_{key}.step"))) == count
-        dll = Path(z.extract("bin/win32-x64/wm_fixture_designer.dll", temp))
-        guard = z.read("bin/win32-x64/WM100FX-Guard.exe")
+        binary = "bin/win32-x64/" + name + ".dll"
+        dll = Path(z.extract(binary, temp))
+        guard_name = "bin/win32-x64/WM100FX-Guard.exe"
+        assert {k for k in z.namelist() if k.startswith("bin/")} == ({binary} if native else {binary, guard_name})
         raw = dll.read_bytes()
-        manifest = ET.fromstring(z.read("manifest.xml"))
-        for field, message in (("displayNameZh", "技术演示"), ("descriptionZh", "夹具碰撞检测仍需实测验证")):
+        for field, message in (("displayNameZh", "技术演示"), ("descriptionZh", "碰撞报警仅供离线核对" if native else "夹具碰撞检测仍需实测验证")):
             label = manifest.findtext(field)
             assert message in label and label.encode("utf-8") in raw
         assert "Technology Demo" in manifest.findtext("displayNameEn")
         assert "physical validation" in manifest.findtext("descriptionEn")
-        assert b"WM100_TEST_HOME" not in raw and b"WM100_TEST_HOME" not in guard
-        assert hashlib.sha256(guard).hexdigest().encode() in raw
+        assert b"WM100_TEST_HOME" not in raw
+        if native:
+            # Marketplace checks cover both languages and the entire archive, including assets.
+            for tag in ("name", "displayNameZh", "displayNameEn", "descriptionZh",
+                        "descriptionEn", "author", "keywords"):
+                assert not re.search(r"官方|official|xrizo|xhorse3d", manifest.findtext(tag), re.I), tag
+            assert [m for m in z.namelist() if m.lower().endswith((".dll", ".so", ".dylib"))] == [binary]
+            # The host UI reads both the manifest and UTF-8 text from the plugin DLL.
+            for member in z.namelist():
+                if member.endswith((".xml", ".qml", ".js", ".dll")):
+                    data = z.read(member)
+                    assert not re.search(rb"1\.3\.\d+-\d+|1\.3\.2\b", data), member
+                    assert not any(word.encode() in data for word in ("研发版", "内部开发版")), member
+            assert "Hub 1.3.3 正式版" in manifest.findtext("descriptionZh")
+            assert b"WM100FX-Guard.exe" not in raw and b"placement.nativePoll" in raw
+            assert not any(k.lower().endswith((".exe", ".nc", ".xrfixture")) for k in z.namelist())
+        else:
+            guard = z.read(guard_name)
+            assert b"WM100_TEST_HOME" not in guard and hashlib.sha256(guard).hexdigest().encode() in raw
         check_templates(raw)
-        bridge = Bridge(dll)
+        bridge = Bridge(dll, expected_id=name.encode())
         try:
             check_views(bridge)
+            if native:
+                # The actual shipping DLL must remain inactive under a non-Hub
+                # host, even when isolated test variables happen to be present.
+                bridge.enable()
+                status = bridge.do(phase="error")
+                assert status["native"] and not status["nativeReady"] and not status["backup"]
+                assert "error" in bridge.send("placement.native")
+                assert bridge.call("invoke", bridge.obj, b"fixture.restart", b"{}") != 0
+                bridge.disable()
+                assert not bridge.notices
         finally:
             bridge.close()
             import _ctypes
             _ctypes.FreeLibrary(bridge.lib._handle)
-    print("PASS archive, demo notices, STEP masters, guard, ABI v3, eight presets and preview checks")
+    print(f"PASS {name} archive, demo notices, STEP masters, runtime files, ABI v3 and eight presets")
 
 
 if __name__ == "__main__":

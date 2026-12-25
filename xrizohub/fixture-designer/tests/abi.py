@@ -1,6 +1,7 @@
 """Independent Windows C ABI host for testing the Rust cdylib, never shipped."""
 import time,sys,os,ctypes as c,json
 from pathlib import Path
+import xml.etree.ElementTree as ET
 P=c.c_void_p;U=c.c_uint32;S=c.c_char_p;I=c.c_int32
 LOG=c.CFUNCTYPE(None,P,I,S);MSG=c.CFUNCTYPE(None,P,S,S);POST=c.CFUNCTYPE(None,P,S)
 class Host(c.Structure):
@@ -8,7 +9,7 @@ class Host(c.Structure):
 class Info(c.Structure):
     _fields_=[('size',U),('abi',U),('id',S),('name',S),('version',S),('rest',P*16)]
 class Bridge:
-    def __init__(self,dll):
+    def __init__(self,dll,expected_id=b"wm_fixture_designer"):
         self.lib=c.CDLL(str(dll))
         self.messages=[];self.events=[];self.notices=[]
         self.table=Host(c.sizeof(Host),3,LOG(lambda _,a,b:self.events.append(b.decode())),MSG(lambda _,a,b:self.notices.append(b.decode())),None,POST(lambda _,a:self.messages.append(json.loads(a))))
@@ -17,7 +18,9 @@ class Bridge:
         assert self.call('create',None,None,c.byref(self.obj))!=0
         assert self.call('create',c.byref(self.table),None,c.byref(self.obj))==0 and self.obj.value
         info=Info(c.sizeof(Info))
-        assert self.call('get_info',self.obj,c.byref(info))==0 and info.abi==3 and info.version==b'1.12.1' and info.id==b'wm_fixture_designer'
+        manifest = "manifest-native.xml" if expected_id == b"wm_fixture_native" else "manifest.xml"
+        version = ET.parse(Path(__file__).resolve().parents[1] / manifest).findtext("version").encode()
+        assert self.call('get_info',self.obj,c.byref(info))==0 and info.abi==3 and info.version==version and info.id==expected_id
     def call(self,n,*args):
         return getattr(self.lib,'xrizo_plugin_'+n)(*args)
     def enable(self):

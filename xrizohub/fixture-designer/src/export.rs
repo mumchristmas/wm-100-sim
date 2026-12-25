@@ -1,14 +1,17 @@
 use super::*;
-use crate::{mount, session::Session};
+use crate::mount;
+#[cfg(not(feature = "native-preview"))]
+use crate::session::Session;
 
-fn header() -> Vec<u8> {
+pub(super) fn header() -> Vec<u8> {
     let mut data = vec![0; 84];
     data[..7].copy_from_slice(b"WM100FX");
     data
 }
-fn sim([x, y, z]: V) -> V {
+pub(super) fn sim([x, y, z]: V) -> V {
     [y - 79.5, -x - 90.5, z - 197.09]
 }
+#[cfg(not(feature = "native-preview"))]
 fn append(data: &mut Vec<u8>, solid: &Solid, transform: Option<&Pose>) -> ResultX<()> {
     append_mapped(data, solid, transform, false)
 }
@@ -35,24 +38,88 @@ fn append_mapped(
         })
         .collect();
     for &f in &solid.faces {
-        let [a, b, c] = f.map(|id| points[id]);
-        let n = cross(sub(b, a), sub(c, a));
-        let length = dot(n, n).sqrt();
-        if !length.is_finite() || length < 1e-10 {
-            continue;
-        }
-        for v in [n.map(|k| k / length), a, b, c] {
-            for x in v {
-                data.extend(x.to_le_bytes())
-            }
-        }
-        data.extend([0, 0]);
+        triangle(data, f.map(|id| points[id]));
     }
     let size = (data.len() - 84) / 50;
     data[80..84].copy_from_slice(&(size as u32).to_le_bytes());
     mount::stl_count(data)?;
     Ok(())
 }
+pub(super) fn triangle(data: &mut Vec<u8>, [a, b, c]: [V; 3]) -> bool {
+    let n = cross(sub(b, a), sub(c, a));
+    let length = dot(n, n).sqrt();
+    if !length.is_finite() || length < 1e-10 {
+        return false;
+    }
+    for v in [n.map(|k| k / length), a, b, c] {
+        for x in v {
+            data.extend(x.to_le_bytes())
+        }
+    }
+    data.extend([0, 0]);
+    true
+}
+pub(super) fn validate_pose(group: usize, pose: &Pose, extra: &[Solid]) -> ResultX<()> {
+    ensure(
+        pose.lo[2].abs() <= 0.001,
+        "底面未对齐转盘，请先使用「落到台面」。",
+    )?;
+    ensure(
+        (0..3).all(|i| pose.lo[i].abs() < 600. && pose.hi[i].abs() < 600.),
+        "模型尺寸或偏移过大",
+    )?;
+    ensure(
+        !interference::check(group, pose, extra),
+        "夹具与固定球规相交，请调整位置后重试。",
+    )?;
+    Ok(())
+}
+pub(super) fn validate_contact(faces: &[u8], mut on_table: bool) -> ResultX<()> {
+    // A broad flat face may cover the table without any of its vertices lying on the disk.
+    if !on_table {
+        for t in faces.chunks_exact(50) {
+            let pts: [[f32; 2]; 3] = std::array::from_fn(|i| {
+                let k = 12 + 12 * i;
+                [
+                    f32::from_le_bytes(t[k..k + 4].try_into().unwrap()) + 79.5,
+                    f32::from_le_bytes(t[k + 4..k + 8].try_into().unwrap()) + 90.5,
+                ]
+            });
+            if !(0..3).all(|i| {
+                let k = 20 + 12 * i;
+                (f32::from_le_bytes(t[k..k + 4].try_into().unwrap()) + 197.09).abs() <= 0.0011
+            }) {
+                continue;
+            }
+            let mut pos = true;
+            let mut neg = true;
+            for i in 0..3 {
+                let [x, y] = pts[i];
+                let [u, v] = pts[(i + 1) % 3];
+                let cross = x * v - y * u;
+                pos &= cross >= 0.;
+                neg &= cross <= 0.;
+                let (dx, dy) = (u - x, v - y);
+                let r = (-(x * dx + y * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0., 1.);
+                if (x + r * dx).powi(2) + (y + r * dy).powi(2) <= 78. * 78. {
+                    on_table = true;
+                }
+            }
+            if pos || neg {
+                on_table = true;
+            }
+            if on_table {
+                break;
+            }
+        }
+    }
+    ensure(
+        !faces.is_empty() && on_table,
+        "夹具底部在转盘外，请先水平归中。",
+    )?;
+    Ok(())
+}
+#[cfg(not(feature = "native-preview"))]
 impl Viewer {
     pub fn prepare(&self, payload: &str, session: &Session) -> ResultX<String> {
         ensure(
@@ -80,20 +147,9 @@ impl Viewer {
         let extra = selected.as_ref();
         ensure(selected.closed, "组合中存在开放网格，请更换为封闭实体。")?;
         let pose = Pose::new(group, &v["config"], extra)?;
-        seat::check(group, &v["config"], &selected, &pose)?;
+        seat::check(self, group, &v["config"], &selected, &pose)?;
         let xy = mount::stock(v.get("stock"), pose.offset)?;
-        ensure(
-            pose.lo[2].abs() <= 0.001,
-            "底面未对齐转盘，请先使用「落到台面」。",
-        )?;
-        ensure(
-            (0..3).all(|i| pose.lo[i].abs() < 600. && pose.hi[i].abs() < 600.),
-            "模型尺寸或偏移过大",
-        )?;
-        ensure(
-            !interference::check(group, &pose, extra),
-            "夹具与固定球规相交，已取消应用。",
-        )?;
+        validate_pose(group, &pose, extra)?;
         let mut base = header();
         let mut gauge = header();
         append(&mut base, &scene().solids[0], None)?;
@@ -112,48 +168,7 @@ impl Viewer {
             });
             append(&mut base, s, Some(&pose))?;
         }
-        // A broad flat face may cover the table without any of its vertices lying on the disk.
-        if !on_table {
-            for t in base[n..].chunks_exact(50) {
-                let pts: [[f32; 2]; 3] = std::array::from_fn(|i| {
-                    let k = 12 + 12 * i;
-                    [
-                        f32::from_le_bytes(t[k..k + 4].try_into().unwrap()) + 79.5,
-                        f32::from_le_bytes(t[k + 4..k + 8].try_into().unwrap()) + 90.5,
-                    ]
-                });
-                if !(0..3).all(|i| {
-                    let k = 20 + 12 * i;
-                    (f32::from_le_bytes(t[k..k + 4].try_into().unwrap()) + 197.09).abs() <= 0.0011
-                }) {
-                    continue;
-                }
-                let mut pos = true;
-                let mut neg = true;
-                for i in 0..3 {
-                    let [x, y] = pts[i];
-                    let [u, v] = pts[(i + 1) % 3];
-                    let cross = x * v - y * u;
-                    pos &= cross >= 0.;
-                    neg &= cross <= 0.;
-                    let (dx, dy) = (u - x, v - y);
-                    let r = (-(x * dx + y * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0., 1.);
-                    if (x + r * dx).powi(2) + (y + r * dy).powi(2) <= 78. * 78. {
-                        on_table = true;
-                    }
-                }
-                if pos || neg {
-                    on_table = true;
-                }
-                if on_table {
-                    break;
-                }
-            }
-        }
-        ensure(
-            base.len() > n && on_table,
-            "夹具底部在转盘外，请先水平归中。",
-        )?;
+        validate_contact(&base[n..], on_table)?;
         let height = number(&v["support"], 150.)? as f32;
         ensure(height >= 0., "请核对毛坯底面距转盘的高度。")?;
         let id = mount::bundle(&base, &gauge, height, xy)?;
@@ -187,7 +202,11 @@ impl Viewer {
         let g = model(v)?;
         let parts = self.selected(g, v)?;
         let pose = Pose::new(g, &v["config"], &parts)?;
-        seat::check(g, &v["config"], &parts, &pose)?;
+        seat::check(self, g, &v["config"], &parts, &pose)?;
+        #[cfg(feature = "native-preview")]
+        let contact_size = native::contact::resolve(self, g, &v["config"], &parts, &pose)
+            .ok()
+            .flatten();
         let mut combined = header();
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let mut put = |name: &str, bytes: &[u8]| -> ResultX<()> {
@@ -239,6 +258,14 @@ impl Viewer {
             }
         }
         let record = json!({"layers":layers::placements(&parts.parts,&pose),"units":"mm","frame":"C table","model":v["model"],"key":v["key"],"config":v["config"],"rotation":pose.r,"translation":pose.t});
+        #[cfg(feature = "native-preview")]
+        let record = if let Some(size) = contact_size {
+            let mut with_size = record;
+            with_size["inspectionPlaneSpacingMm"] = json!(size);
+            with_size
+        } else {
+            record
+        };
         put("assembly.json", &serde_json::to_vec_pretty(&record)?)?;
         macro_rules! source {
             ($name:literal) => {

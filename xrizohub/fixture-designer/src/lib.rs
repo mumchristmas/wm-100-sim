@@ -2,25 +2,42 @@
 mod mount;
 mod platform;
 mod preview;
+#[cfg(not(feature = "native-preview"))]
 mod session;
-mod store;
+#[cfg(feature = "native-preview")]
+#[path = "native_session.rs"]
+mod session;
 mod step_engine;
-use session::{Session, Task};
+mod store;
+#[cfg(feature = "native-preview")]
+mod xrfixture;
+use session::Session;
+#[cfg(not(feature = "native-preview"))]
+use session::Task;
 use xrizo_plugin_abi::*;
 
 struct Fixture {
     host: HostContext,
     session: Session,
     viewer: preview::Viewer,
+    #[cfg(feature = "native-preview")]
+    sync: preview::native::Worker,
 }
 impl Fixture {
+    #[cfg(feature = "native-preview")]
+    fn reply(&mut self) {
+        self.session.refresh();
+        self.host
+            .post_message_to_ui(self.session.status().to_string());
+    }
+    #[cfg(not(feature = "native-preview"))]
     fn reply(&mut self) {
         self.session.refresh();
         let s = &self.session.status;
         let (key, sign) = preview::catalog::active(&s.selection).unwrap_or_default();
         self.host.post_message_to_ui(
             serde_json::json!({
-                "topic":"wm100.fixture","version":env!("CARGO_PKG_VERSION"),
+                "topic":"wm100.fixture","version":env!("WM100FX_VERSION"),
                 "restartRequired":s.restart_required,
                 "restarting":self.session.restarting.is_some(),"restartError":self.session.restart_error,
                 "active":s.selection,"planKey":key,"planSignature":sign,"phase":s.phase,"message":s.message,"backup":s.backup,"mounted":s.watch.is_some()
@@ -30,49 +47,122 @@ impl Fixture {
     }
 }
 impl XrizoPlugin for Fixture {
-    const INFO:AbiPluginInfo=AbiPluginInfo{
-        id:if cfg!(feature="replica"){c_str_ptr!("wm_xy_lab")}else{c_str_ptr!("wm_fixture_designer")},name:if cfg!(feature="replica"){c_str_ptr!("WM-100 偏心副本测试")}else{c_str_ptr!("WM-100 夹具定位 · 技术演示")},
-        version:c_str_ptr!(env!("CARGO_PKG_VERSION")),author:c_str_ptr!("WM-100 Fixture Designer"),
-        description:c_str_ptr!("技术演示，仅限 XrizoHub 1.3.1 水冷版离线仿真。夹具碰撞检测仍需实测验证。即使仿真未报警，也可能发生碰撞。请勿据此进行实际加工。支持 STEP / STL 导入、卡爪开合、夹持基准面和仿真 G54 预览。"),
-        r#type:c_str_ptr!("workbench"),entry_qml:c_str_ptr!("assets/main.qml"),
-        category:c_str_ptr!("仿真"),tooltip:c_str_ptr!("技术演示 · 夹具碰撞检测仍需实测验证"),..AbiPluginInfo::empty()
+    const INFO: AbiPluginInfo = AbiPluginInfo {
+        id: if cfg!(feature = "native-preview") {
+            c_str_ptr!("wm_fixture_native")
+        } else if cfg!(feature = "replica") {
+            c_str_ptr!("wm_xy_lab")
+        } else {
+            c_str_ptr!("wm_fixture_designer")
+        },
+        name: if cfg!(feature = "native-preview") {
+            c_str_ptr!("WM-100 原生夹具 · 技术演示")
+        } else if cfg!(feature = "replica") {
+            c_str_ptr!("WM-100 偏心副本测试")
+        } else {
+            c_str_ptr!("WM-100 夹具定位 · 技术演示")
+        },
+        version: c_str_ptr!(env!("WM100FX_VERSION")),
+        author: c_str_ptr!("WM-100 Fixture Designer"),
+        description: if cfg!(feature = "native-preview") {
+            c_str_ptr!("技术演示，适用于 Hub 1.3.3 正式版（水冷机型）。保存方案后自动同步到 Hub 夹具库，可在「机床仿真」中切换夹具。碰撞报警仅供离线核对。请勿据此进行实际加工。")
+        } else {
+            c_str_ptr!("技术演示，仅限 XrizoHub 1.3.1 水冷版离线仿真。夹具碰撞检测仍需实测验证。即使仿真未报警，也可能发生碰撞。请勿据此进行实际加工。支持 STEP / STL 导入、卡爪开合、夹持基准面和仿真 G54 预览。")
+        },
+        r#type: c_str_ptr!("workbench"),
+        entry_qml: c_str_ptr!("assets/main.qml"),
+        category: c_str_ptr!("仿真"),
+        tooltip: if cfg!(feature = "native-preview") {
+            c_str_ptr!("技术演示 · 仅供离线仿真")
+        } else {
+            c_str_ptr!("技术演示 · 夹具碰撞检测仍需实测验证")
+        },
+        ..AbiPluginInfo::empty()
     };
     fn create(host: HostContext) -> Self {
         Self {
             host,
             session: Session::new(),
             viewer: preview::Viewer::default(),
+            #[cfg(feature = "native-preview")]
+            sync: preview::native::Worker::default(),
         }
     }
     fn activate(&mut self) -> i32 {
         if !self.session.active {
-            self.host
-                .log(LogLevel::Info, concat!("WM100FX ", env!("CARGO_PKG_VERSION"), " Rust panel ready"));
+            self.host.log(
+                LogLevel::Info,
+                concat!("WM100FX ", env!("WM100FX_VERSION"), " Rust panel ready"),
+            );
             self.session.activate();
         }
         XRIZO_OK
     }
     fn deactivate(&mut self) -> i32 {
         self.viewer.stop();
-        let restarting = self.session.restarting.is_some();
-        match self.session.end() {
-            Ok(was) => {
-                if was && !restarting {
-                    self.host.show_message(
-                        "WM-100 · 已恢复原厂",
-                        "已恢复并校验原厂夹具，重启 Hub 后生效。请重新建坯。",
-                    )
+        #[cfg(feature = "native-preview")]
+        {
+            self.sync.stop();
+            self.session.end();
+            XRIZO_OK
+        }
+        #[cfg(not(feature = "native-preview"))]
+        {
+            let restarting = self.session.restarting.is_some();
+            match self.session.end() {
+                Ok(was) => {
+                    if was && !restarting {
+                        self.host.show_message(
+                            "WM-100 · 已恢复原厂",
+                            "已恢复并校验原厂夹具，重启 Hub 后生效。请重新建坯。",
+                        )
+                    }
+                    XRIZO_OK
                 }
-                XRIZO_OK
-            }
-            Err(e) => {
-                self.host.log(LogLevel::Error, e.to_string());
-                self.host.show_message("WM-100 · 请暂停仿真", e.to_string());
-                XRIZO_ERR_GENERIC
+                Err(e) => {
+                    self.host.log(LogLevel::Error, e.to_string());
+                    self.host.show_message("WM-100 · 请暂停仿真", e.to_string());
+                    XRIZO_ERR_GENERIC
+                }
             }
         }
     }
     fn invoke(&mut self, command: &str, payload: &str) -> i32 {
+        #[cfg(feature = "native-preview")]
+        {
+            self.session.refresh();
+            if matches!(
+                command,
+                "placement.native"
+                    | "placement.nativePoll"
+                    | "placement.savePlan"
+                    | "placement.renamePlan"
+                    | "placement.deletePlan"
+            ) {
+                self.host.post_message_to_ui(self.sync.invoke(
+                    command,
+                    payload,
+                    self.session.ready(),
+                ));
+                return XRIZO_OK;
+            }
+            if !self.session.ready()
+                && matches!(
+                    command,
+                    "placement.save"
+                        | "placement.import"
+                        | "placement.pick"
+                        | "placement.renameAsset"
+                        | "placement.deleteAsset"
+                )
+            {
+                self.host.post_message_to_ui(
+                    serde_json::json!({"topic":command, "error":"请先核对Hub 1.3.3 正式版（水冷机型）。"})
+                        .to_string(),
+                );
+                return XRIZO_OK;
+            }
+        }
         match command {
             "placement.deletePlan" | "placement.renameAsset" | "placement.deleteAsset" => {
                 self.session.refresh();
@@ -83,6 +173,7 @@ impl XrizoPlugin for Fixture {
                 ));
                 return XRIZO_OK;
             }
+            #[cfg(not(feature = "native-preview"))]
             "placement.apply" | "placement.switch" => {
                 self.session.refresh();
                 let pending = if command == "placement.switch" {
@@ -115,9 +206,15 @@ impl XrizoPlugin for Fixture {
                 return XRIZO_OK;
             }
             "fixture.status" => (),
+            #[cfg(feature = "native-preview")]
+            "fixture.check" => self.session.check(),
+            #[cfg(not(feature = "native-preview"))]
             "fixture.restart" => self.session.request_restart(payload),
+            #[cfg(not(feature = "native-preview"))]
             "fixture.check" => self.session.start(Task::Check),
+            #[cfg(not(feature = "native-preview"))]
             "fixture.factory" => self.session.start(Task::Factory),
+            #[cfg(not(feature = "native-preview"))]
             "fixture.h35" => self.session.start(Task::H35),
             _ => return XRIZO_ERR_NOT_SUPPORTED,
         }

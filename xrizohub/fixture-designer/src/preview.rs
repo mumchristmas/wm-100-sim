@@ -17,8 +17,38 @@ mod interference;
 pub use importer::Viewer;
 #[path = "export.rs"]
 mod export;
+#[cfg(feature = "native-preview")]
+#[path = "native.rs"]
+pub(crate) mod native;
 
 type V = [f32; 3];
+// Fit an ephemeral copy only. All exports and the source geometry used for
+// calibration keep their original pose, so reloading never applies travel twice.
+fn fit_for_display(
+    viewer: &Viewer,
+    group: usize,
+    config: &Value,
+    selected: &mut layers::Selection<'_>,
+    pose: &Pose,
+) -> Value {
+    #[cfg(feature = "native-preview")]
+    {
+        native::fit(viewer, group, config, selected, pose)
+    }
+    #[cfg(not(feature = "native-preview"))]
+    {
+        let _ = (viewer, group, config, selected, pose);
+        Value::Null
+    }
+}
+
+fn show_fitted(v: &Value) -> bool {
+    v["motionEditor"] != true
+        && v["selectSeat"] != true
+        && v["selectContact"] != true
+        && v["exploded"] != true
+}
+
 fn dot(a: V, b: V) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -301,7 +331,7 @@ impl Camera {
         ]
     }
 }
-const COLORS: [V; 16] = [
+const COLORS: [V; 17] = [
     [176., 192., 204.],
     [242., 166., 54.],
     [103., 131., 154.],
@@ -318,6 +348,7 @@ const COLORS: [V; 16] = [
     [68., 153., 196.],
     [189., 106., 136.],
     [15., 194., 167.],
+    [5., 208., 154.],
 ];
 const BG: [u8; 3] = [241, 245, 248];
 struct Raster {
@@ -351,6 +382,11 @@ impl Raster {
         let spec = dot(n, [-0.27, -0.48, 0.835]).max(0.).powi(20);
         let factor = 0.48 + 0.62 * key + 0.23 * rim;
         let shine = 43. * spec + 9. * (1. - n[2]).powi(4);
+        let factor = if material == 16 {
+            factor.max(0.84)
+        } else {
+            factor
+        };
         let color = COLORS[material].map(|k| (k * factor + shine) as u8);
         let du = f[1] * inv;
         let dv = -e[1] * inv;
@@ -549,10 +585,7 @@ fn draw_scene(
                 .map(|v| *v as usize)
                 .unwrap_or(solid.material);
             let (mat, face) = match picker.as_deref_mut() {
-                Some(map) if solid.group == group => {
-                    let id = map.record(slot, solid, i, pose);
-                    (if id == 0 { 2 } else { 15 }, id)
-                }
+                Some(map) if solid.group == group => map.record(slot, solid, i, pose),
                 _ => (color, 0),
             };
             surface.draw(points[a], points[b], points[c], mat, face);
@@ -562,6 +595,29 @@ fn draw_scene(
         }
     }
     if let Some(map) = picker {
+        #[cfg(feature = "native-preview")]
+        if let Some(contact) = map.contact.as_mut() {
+            contact.finish();
+            // Make subpixel serration lands legible. Color only around visible
+            // samples, within the click tolerance. Never expand geometry or IDs.
+            if cam.aa > 1 {
+                for y in 2..surface.h.saturating_sub(2) {
+                    for x in 2..surface.w.saturating_sub(2) {
+                        let i = y * surface.w + x;
+                        if surface.hit[i] == 0 {
+                            continue;
+                        }
+                        for d in [1, surface.w] {
+                            if surface.hit[i - 2 * d] == 0 && surface.hit[i + 2 * d] == 0 {
+                                for k in [i - 2 * d, i - d, i, i + d, i + 2 * d] {
+                                    surface.rgb[k] = [5, 220, 154];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         map.pixels = std::mem::take(&mut surface.hit)
     }
     surface.encode(cam, small)
@@ -619,8 +675,12 @@ impl Viewer {
             return stack::cards();
         }
         if command == "placement.catalog" {
-            return catalog::list();
+            let rows = catalog::list()?;
+            #[cfg(feature = "native-preview")]
+            let rows = native::annotate(rows);
+            return Ok(rows);
         }
+        #[cfg(not(feature = "native-preview"))]
         if command == "placement.savePlan" {
             return catalog::save(self, v);
         }
@@ -659,7 +719,9 @@ impl Viewer {
                 &pose,
                 false,
             );
-            let img = draw(group, &pose, &cam, false, extra, None)?;
+            let mut selected = selected;
+            fit_for_display(self, group, &v["config"], &mut selected, &pose);
+            let img = draw(group, &pose, &cam, false, &selected, None)?;
             return Ok(
                 json!({"png":img,"origin":cam.coords([0.;3]),"pivot":cam.coords(pose.offset),
                 "scale":cam.scale/cam.aa as f32,"residual":mount::RESIDUAL,"wcs":mount::WCS,
@@ -668,10 +730,26 @@ impl Viewer {
         }
         if command == "placement.preview" {
             let pose = Pose::new(group, &v["config"], extra)?;
-            let picking = v["selectSeat"] == true;
+            let contact_pick = cfg!(feature = "native-preview") && v["selectContact"] == true;
+            let picking = v["selectSeat"] == true || contact_pick;
+            #[cfg(feature = "native-preview")]
+            let (contact_options, contact_size, contact_error) = {
+                let c = &v["config"];
+                let options = native::contact::availability(group, c, &selected, &pose);
+                match native::contact::resolve(self, group, c, &selected, &pose) {
+                    Ok(size) => (options, size, String::new()),
+                    Err(e) => (options, None, e.to_string()),
+                }
+            };
+            #[cfg(not(feature = "native-preview"))]
+            let (contact_options, contact_size, contact_error) = (Value::Null, None::<f64>, "");
             let mut request = v.clone();
             let mut seat_error = String::new();
-            let seat_height = match seat::resolve(group, &v["config"], &selected, &pose) {
+            #[cfg(feature = "native-preview")]
+            let base_top = native::base_top(self, group, &v["config"], &selected, &pose).ok();
+            #[cfg(not(feature = "native-preview"))]
+            let base_top = None::<f64>;
+            let seat_height = match seat::resolve(group, &v["config"], &selected, &pose, base_top) {
                 Ok(x) => x,
                 Err(e) => {
                     seat_error = e.to_string();
@@ -688,12 +766,25 @@ impl Viewer {
             if picking {
                 request["exploded"] = json!(false)
             }
-            let cam = Camera::new(&request, &pose, false);
+            #[allow(unused_mut)]
+            let mut cam = Camera::new(&request, &pose, false);
             let blank = request
                 .get("solidStock")
                 .filter(|s| !s.is_null())
                 .map(|s| blank_geometry(s, &pose))
                 .transpose()?;
+            let mut selected = selected;
+            let fit = if show_fitted(&request) && seat_error.is_empty() {
+                if let Some(z) = seat_height {
+                    if request["config"]["blank"].is_object() {
+                        request["config"]["blank"]["support"] = json!(z);
+                    }
+                }
+                fit_for_display(self, group, &request["config"], &mut selected, &pose)
+            } else {
+                Value::Null
+            };
+            let extra = selected.as_ref();
             let exploded = request["exploded"] == true;
             let layers;
             let draw_parts = if exploded && group >= 5 {
@@ -715,8 +806,7 @@ impl Viewer {
             } else {
                 (0., 0.)
             };
-            // The workpiece and the camera never move the fixture relative to
-            // the calibration gauge. Always recompute on the settled frame.
+            // Stock width affects the jaw position, including gauge checks.
             let c = &v["config"];
             let fingerprint = json!([
                 group,
@@ -724,6 +814,7 @@ impl Viewer {
                 pose.t,
                 pose.r,
                 c["blank"]["round"],
+                fit["delta"],
                 span,
                 c["layers"]
             ]);
@@ -736,6 +827,14 @@ impl Viewer {
             let collision = hit.unwrap_or_else(|| interference::check(group, &pose, extra));
             self.gauge_cache.replace(Some((fingerprint, collision)));
             let mut map = picking.then(|| seat::Picker::new(v, group, &selected, &cam));
+            #[cfg(feature = "native-preview")]
+            if contact_pick {
+                if let Some(picker) = map.as_mut() {
+                    picker.contact = Some(native::contact::Selector::new(
+                        self, group, v, &selected, &pose, &mut cam,
+                    )?);
+                }
+            }
             let image = draw_scene(
                 group,
                 &pose,
@@ -753,7 +852,8 @@ impl Viewer {
             });
             return Ok(
                 json!({"layers":layers::report(&selected.parts,&pose,&cam,exploded),"closed":selected.closed,"png":image,"origin":center,"point":cam.coords(pose.offset),
-            "selectSeat":picking,"seatHeight":seat_height,"seatError":seat_error,"jawDraft":v["motionEditor"]==true,
+            "selectContact":contact_pick,"contactOptions":contact_options,"contactSize":contact_size,"contactError":contact_error,
+            "fit":fit,"selectSeat":picking,"baseTop":base_top,"seatHeight":seat_height,"seatError":seat_error,"jawDraft":v["motionEditor"]==true,
             "topStock":v["topStock"]==true,"span":span,"travel":travel,"solidStock":display.is_some(),"viewSize":cam.viewport,"raster":[cam.w/cam.aa,cam.h/cam.aa],"fast":cam.aa==1,
             "residual":crate::mount::RESIDUAL, "wcs":crate::mount::WCS,
             "delta":crate::mount::fixture_delta(pose.offset[0], pose.offset[1]),

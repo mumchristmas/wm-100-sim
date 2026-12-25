@@ -23,6 +23,76 @@ fn pins() -> &'static Value {
         serde_json::from_str(include_str!("../pins.json")).expect("pinned inventory")
     })
 }
+/// Read a known resource relative to the running host. In the native
+/// build the caller can read a cloud-backed SDK, but only *pinned bytes* leave
+/// this function. Never use this lookup for the guard or writable directories.
+#[cfg(feature = "native-preview")]
+fn resource_bytes(path: &Path) -> ResultX<Vec<u8>> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let file = File::open(path).map_err(|e| format!("无法读取 Hub 组件 {name}（{e}）"))?;
+    let meta = file.metadata()?;
+    ensure(
+        meta.is_file() && meta.len() <= 268435456,
+        "Hub 组件大小异常。",
+    )?;
+    let mut buf = Vec::new();
+    file.take(268435457).read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+#[cfg(feature = "native-preview")]
+pub fn pinned_resource(path: &Path, expected: &str) -> ResultX<Vec<u8>> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let buf = resource_bytes(path)?;
+    ensure(
+        sha(&buf) == expected,
+        &format!("组件 {name} 与已验证的水冷版 Hub 不符，已暂停同步。"),
+    )?;
+    Ok(buf)
+}
+
+// Cache only the display profile. Every publication revalidates all 45 files.
+// Select ONE inventory from the executable. Never accept a mix of SDK and GA.
+#[cfg(feature = "native-preview")]
+static RELEASE_133: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(feature = "native-preview")]
+pub fn release_133() -> bool {
+    RELEASE_133.load(std::sync::atomic::Ordering::Acquire)
+}
+#[cfg(feature = "native-preview")]
+pub fn check_native() -> ResultX<()> {
+    let hub = resource_directory()?;
+    let deck = hub.join("resource/MachineModel/WaterCooling");
+    let dev = &pins()["native_preview"];
+    let release = &pins()["native_release"]["binaries"];
+    let exe = "XrizoHub.exe";
+    let fingerprint = sha(&resource_bytes(&hub.join(exe))?);
+    let is_release = release[exe].as_str() == Some(fingerprint.as_str());
+    let binaries = if is_release {
+        release
+    } else {
+        &dev["binaries"]
+    };
+    for (root, set) in [
+        (&hub, binaries),
+        (&deck, &pins()["standard"]["files"]),
+        (&deck, &dev["separate_parts"]),
+    ] {
+        for (k, h) in set.as_object().ok_or("缺少 Hub 资源清单")? {
+            let expected = h.as_str().ok_or("缺少文件摘要")?;
+            if k == exe && root == &hub {
+                ensure(
+                    fingerprint == expected,
+                    "Hub 主程序与已验证版本不符，已暂停同步。",
+                )?;
+            } else {
+                pinned_resource(&root.join(k), expected)?;
+            }
+        }
+    }
+    RELEASE_133.store(is_release, std::sync::atomic::Ordering::Release);
+    Ok(())
+}
 pub fn ensure(ok: bool, reason: &str) -> ResultX<()> {
     if ok {
         Ok(())
@@ -53,7 +123,7 @@ pub fn tree(p: &Path) -> ResultX<()> {
     }
     Ok(())
 }
-fn create(p: &Path) -> ResultX<()> {
+pub(crate) fn create(p: &Path) -> ResultX<()> {
     if !p.try_exists()? {
         if let Some(parent) = p.parent() {
             create(parent)?
@@ -65,7 +135,7 @@ fn create(p: &Path) -> ResultX<()> {
     }
     plain_dir(p)
 }
-fn regular(file: &File) -> ResultX<()> {
+pub(crate) fn regular(file: &File) -> ResultX<()> {
     let mut i: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     ensure(
         unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut i) } != 0
@@ -102,6 +172,18 @@ pub fn read(p: &Path) -> ResultX<Vec<u8>> {
 pub fn hash(p: &Path) -> ResultX<String> {
     Ok(sha(&read(p)?))
 }
+// MoveFileExW does not add the verbatim path prefix that Rust's fs APIs use
+// beyond MAX_PATH. Resolve the already checked parent, never the destination
+// (it may not exist and must not redirect the rename through a link).
+pub(crate) fn move_path(p: &Path) -> ResultX<Vec<u16>> {
+    let ordinary = wide(p);
+    if ordinary.len() <= 260 {
+        return Ok(ordinary);
+    }
+    let parent = p.parent().ok_or("未找到文件目录")?;
+    let name = p.file_name().ok_or("文件名无效")?;
+    Ok(wide(fs::canonicalize(parent)?.join(name)))
+}
 fn install(
     target: &Path,
     stage: &Path,
@@ -136,7 +218,9 @@ fn install(
         } else {
             0
         };
-    if unsafe { MoveFileExW(wide(stage).as_ptr(), wide(target).as_ptr(), flags) } == 0 {
+    let src = move_path(stage)?;
+    let dst = move_path(target)?;
+    if unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), flags) } == 0 {
         return Err(std::io::Error::last_os_error().into());
     }
     ensure(hash(target)? == expected, "文件更新后校验失败")

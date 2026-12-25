@@ -6,7 +6,8 @@
 | --- | --- |
 | 通用建模与仿真 | [STEP 与装配映射](cad/) · [运动学数据](data/) · [坐标约定](docs/coordinates.md) |
 | Autodesk Fusion · 毫米制三轴与 A/C 分度（3+2） | [V6.2.2-1221 套件 ZIP](https://github.com/mumchristmas/wm-100-sim/releases/download/V6.2.2-1221/WM-100-V6.2.2-1221.zip) · [开发版 CPS V06.3.1-1223](fusion/post/XM100-V06-AC-INDEX.cps) · [安装与对位](docs/install.md) |
-| XrizoHub · 离线装夹仿真 | [夹具定位 1.12.1 · 技术演示](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-v1.12.1) · [安装与恢复](xrizohub/fixture-designer/README.md#构建产物与安装) |
+| XrizoHub 1.3.3 · 水冷版 | [原生夹具 1.13.0](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-native-v1.13.0) · [安装与夹具库同步](xrizohub/fixture-designer/NATIVE-PREVIEW.md) |
+| XrizoHub 1.3.1 · 水冷版 | [夹具定位 1.12.1](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-v1.12.1) · [安装与恢复](xrizohub/fixture-designer/README.md#构建产物与安装) |
 
 > [!WARNING]
 > **从旧版升级时请核对后处理器。** V06-1215、V06.1-1216 的常规 NC 缺少自动换刀后的对刀指令。V06.2-1216 恢复了自动对刀，但手动测量仍可能只在仿真中出现。V6.2.2-1221 发布包沿用 V06.2.1-1216 的 CPS。开发版 V06.3.1-1223 支持设置仿真开始时的装刀状态，并[修正 G04 和 G82 的停留单位](docs/validation.md)。使用更早版本时，请[更新 CPS 并重新生成 NC](docs/install.md#更新后处理器)。
@@ -27,16 +28,24 @@
 > [!IMPORTANT]
 > **H35 台阶钳口尚未经过实物验证。** 该设计仅作为插件和离线仿真的辅助数据，不能作为制造或实际装夹的依据。
 
-## XrizoHub 夹具定位
+## XrizoHub 夹具插件
+
+两个插件均为 Windows x64 离线技术演示，共用 Rust 和 QML 源码。按水冷版 Hub 版本选择安装包。STEP 导入依赖 Hub 的转换组件。
+
+### Hub 1.3.3 · 原生夹具
+
+[下载 1.13.0 XREXT](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-native-v1.13.0/wm_fixture_native-win32-x64-1.13.0.xrext) · [使用说明与参数映射](xrizohub/fixture-designer/NATIVE-PREVIEW.md) · [碰撞验证](docs/validation.md#原生夹具离线碰撞验证)
+
+保存可用方案后，插件会将其同步到本机 Hub 夹具库。改名和删除也会同步。可点选毛坯底面、预估平口双爪开度，或单独导出配置 ZIP。切换夹具无需重启 Hub，但需重新加载仿真程序并建坯。毛坯偏移不会带动仿真 G54 的 X、Y 坐标。
+
+### Hub 1.3.1 · 夹具定位
+
+[下载 1.12.1 XREXT](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-v1.12.1/wm_fixture_designer-win32-x64-1.12.1.xrext) · [安装与恢复](xrizohub/fixture-designer/README.md#构建产物与安装)
+
+此版本通过备份和替换本机仿真资源载入方案。切换或恢复后需重启 Hub，升级或卸载前请先恢复原厂文件。
 
 > [!WARNING]
-> **1.12.1 为技术演示，仅供离线仿真。** 夹具碰撞检测仍需实测验证。即使仿真未报警，也可能发生碰撞。请勿依据仿真结果进行实际加工。
-
-在 XrizoHub 中选择钳口、导入 STEP 或 STL 夹具、手动调整卡爪开度、点选夹持基准面并预览仿真 G54。可放大预览方案、隐藏毛坯并定位未闭合的网格。插件采用 Rust 和 QML，通过 XrizoHub 插件接口加载。STEP 导入依赖本机 Hub 的转换组件。
-
-本演示版未签名，支持 Windows x64 上原厂文件校验通过的 XrizoHub 1.3.1 水冷版。插件按当前 Hub 和插件模块的位置查找资源，支持自定义安装目录。使用前断开机床网络和 USB。载入方案会修改本机仿真模型与配置，升级或卸载前请先恢复原厂文件。
-
-[下载 .xrext](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-v1.12.1/wm_fixture_designer-win32-x64-1.12.1.xrext) · [安装、恢复与源码构建](xrizohub/fixture-designer/)
+> 使用前断开机床网络和 USB。仿真未报警不能证明刀路安全或工件已夹紧，请勿据此进行实际加工。
 
 ## Autodesk Fusion 适配
 

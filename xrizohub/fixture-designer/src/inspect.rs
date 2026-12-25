@@ -7,14 +7,26 @@ use std::sync::{
 };
 
 fn output(
+    viewer: &Viewer,
     g: usize,
     cfg: &Value,
-    parts: &layers::Selection<'_>,
+    parts: &mut layers::Selection<'_>,
     pose: &Pose,
     view: &Value,
     card: bool,
 ) -> ResultX<Value> {
-    seat::check(g, cfg, parts, pose)?;
+    seat::check(viewer, g, cfg, parts, pose)?;
+    #[cfg(feature = "native-preview")]
+    let contact_size = native::contact::resolve(viewer, g, cfg, parts, pose)
+        .ok()
+        .flatten();
+    #[cfg(not(feature = "native-preview"))]
+    let contact_size = None::<f64>;
+    let fit = fit_for_display(viewer, g, cfg, parts, pose);
+    #[cfg(feature = "native-preview")]
+    let revision = if store::release_133() { 4 } else { 5 };
+    #[cfg(not(feature = "native-preview"))]
+    let revision = 2;
     let stock = &cfg["blank"];
     let populated = layers::populated(g, cfg);
     let included = populated && stock.is_object() && stock["included"] != false;
@@ -66,7 +78,7 @@ fn output(
     cam.cy = cam.h as f32 * (0.5 + pan("panY")) + cam.scale * (hi[1] + lo[1]) * 0.5;
     let png = draw(g, pose, &cam, false, parts, blank.as_ref())?;
     if !card {
-        return Ok(json!({"png":png}));
+        return Ok(json!({"png":png,"fit":fit,"contactSize":contact_size}));
     }
     let (reason, detail) = if !populated {
         ("待装配", "请先添加工装元件".into())
@@ -98,17 +110,18 @@ fn output(
         ("", "".into())
     };
     Ok(
-        json!({"thumb":png,"cardRevision":2,"needsEdit":!reason.is_empty(),"reason":reason,"issue":detail}),
+        json!({"thumb":png,"fit":fit,"contactSize":contact_size,"cardRevision":revision,"needsEdit":!reason.is_empty(),"reason":reason,"issue":detail}),
     )
 }
 
 pub(super) fn describe(
+    viewer: &Viewer,
     g: usize,
     cfg: &Value,
-    parts: &layers::Selection<'_>,
+    parts: &mut layers::Selection<'_>,
     pose: &Pose,
 ) -> ResultX<Value> {
-    output(g, cfg, parts, pose, &Value::Null, true)
+    output(viewer, g, cfg, parts, pose, &Value::Null, true)
 }
 fn evaluate(v: &Value, cancel: &AtomicBool) -> ResultX<Value> {
     let mut viewer = Viewer::default();
@@ -133,9 +146,9 @@ fn evaluate(v: &Value, cancel: &AtomicBool) -> ResultX<Value> {
             viewer.components.borrow_mut().insert(key.to_owned(), m);
         }
     }
-    let parts = viewer.selected(g, v)?;
+    let mut parts = viewer.selected(g, v)?;
     let pose = Pose::new(g, cfg, &parts)?;
-    describe(g, cfg, &parts, &pose)
+    describe(&viewer, g, cfg, &mut parts, &pose)
 }
 pub(super) fn review(viewer: &mut Viewer, v: &Value) -> ResultX<Value> {
     if v["poll"] != true {
@@ -175,7 +188,7 @@ pub(super) fn inspect(viewer: &mut Viewer, v: &Value) -> ResultX<Value> {
     if g == 4 && tmp.current.as_ref().is_none_or(|m| m.key != v["key"]) {
         tmp.current = Some(importer::cached(v["key"].as_str().ok_or("找不到元件")?)?);
     }
-    let parts = tmp.selected(g, v)?;
+    let mut parts = tmp.selected(g, v)?;
     let pose = Pose::new(g, &v["config"], &parts)?;
-    output(g, &v["config"], &parts, &pose, v, false)
+    output(tmp, g, &v["config"], &mut parts, &pose, v, false)
 }

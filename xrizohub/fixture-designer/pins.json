@@ -1,4 +1,37 @@
 {
+  "native_release": {
+    "distribution": "1.3.3",
+    "binaries": {
+      "XrizoHub.exe": "193f5ff6081051fa06a72812050aed2f6590e6b6fd53e8d59e80e1820fa3a4e8",
+      "CModule3DView.dll": "0c10de708be5cbfb19f6a4ad616007a32ad4e47fb64327d3be97731629d6d03b",
+      "XMachineMainWindow.dll": "c8335e4cd01acd07f725e0d80a8dea0b5ebb1749289f09dfed50ea323ea31827",
+      "plugins/CamPluginMTSim/CamPluginMTSim.dll": "a9bdfba387cd31af92e5aaa874445bd39d1fbe005f830d3e86592f03ec9f864c",
+      "CNCSim.dll": "5721ac86e6c34df6a9864932fc8a4844b701d8ae5744ea02e69f31f88072f12d",
+      "XCamFixtureAPI.dll": "596ed0c9c85ce90526e69e7919ecf14e589fd8b6a83fadba5ad4a1abf1cca60c",
+      "XrizoPluginAbiPreview.dll": "74f922a73828be6a9ce61d86de4fcba0c00e7ede34bd7a06f8318b09ac9e7493",
+      "XCamPlugin.dll": "07eced0c5fa76bf6fb45e96a5a42f7bed5b994a912a16929d698d86295d679f7",
+      "XStockCore.dll": "316f7b5a705067ccb6c723c3bcbe50035a33e04ab7d1315415747b3661c23cc3"
+    }
+  },
+  "native_preview": {
+    "separate_parts": {
+      "CNCSim_fixture/base_clamp.stl": "75d43919d20f6c6380400188b41e974dc4dfc0f4ee113b426834e59ed1a3b115",
+      "collision_model/base_clamp.stl": "ad53ec25326fedf39b7aa01ec64d2fd1df0d39331c3ed3fa99b10d5a7412d22e",
+      "CNCSim_machine/c_axis.stl": "f355291a97c908cbf1e708085290253e49ddf9ae9c4caf23b52a8f961486096e",
+      "collision_model/c_axis.stl": "ebe61a66cb99effd17b657e24a8e8d01ef9741b5c759855fd28fcebd28456233"
+    },
+    "binaries": {
+      "XrizoHub.exe": "b61c77ca99c5c1857f557a63d09def969c29b2bac53de656fcbe51f135edc051",
+      "CModule3DView.dll": "62d867a2733fe93d0ac9c26fda83c3b7635cc35045db14fbb8e3401bb909b2c0",
+      "XMachineMainWindow.dll": "70c4b8893f9e97a917445651bc768427a0610909ce651f5f3e5f842943c42d1d",
+      "plugins/CamPluginMTSim/CamPluginMTSim.dll": "837f8270050da74dc8c25322a9fcd96bdb631e6336eb88f20bd5087dd62b4183",
+      "CNCSim.dll": "4704e681177531109a7757b025a0078a705b902f542b4dbbe6a8b0d9f576e6e3",
+      "XCamFixtureAPI.dll": "21cb7935aa199117f42ef54167bbb299acf3b37fb6ce1e53d427cf24fa426746",
+      "XrizoPluginAbiPreview.dll": "e3ce4f5e9c36c02e7b4606af5f9cb8e759d5fea1e844ee32f21fe70460efbb3a",
+      "XCamPlugin.dll": "24c12e9bb33212a6b69f8f694e609d046d6719c7f9eb260757f6a3e7c6ee1155",
+      "XStockCore.dll": "2b47a03b390519f2499fe4633cbb89f6d013cb9a640d0b8c1a67ff662ce20a23"
+    }
+  },
   "standard": {
     "binaries": {
       "CModule3DView.dll": "fbf41924d2cf58dd1f4bf3adf9704c6e42e9db85b97d6b4cf93536e65e02c0e4",

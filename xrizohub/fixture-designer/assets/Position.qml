@@ -8,6 +8,8 @@ import "Placement.js" as Placement
 Item {
     id: bench
     property var host
+    property bool nativeMode:false
+    property string openJawsFor:""
     required property var controller
     property bool loadingFile: false
     property var imported:null
@@ -19,9 +21,21 @@ Item {
     readonly property bool bare:!pieces.length && (kind==="table" || kind==="vise")
     readonly property bool hasStock:!bare && !!pose.blank && pose.blank.included!==false
     readonly property bool notSolid:!!frame && frame.closed===false
-    readonly property bool canSave:ready && !!frame && !invalid && !loadingFile && !over && !settingJaws && !selectingSeat && !seatFault && (!pose.seat || (!dirtyFrame && !inFlight))
+    readonly property bool canSave:ready && !!frame && !invalid && !loadingFile && !over && !settingJaws && !selectingSeat && !seatFault && (!(seatBound || nativeMode && pose.contacts) || (!dirtyFrame && !inFlight))
     readonly property bool settingJaws:jawPanel.opened
     property bool selectingSeat:false
+    property bool selectingContact:false
+    property var contactPicks:[]
+    readonly property var contactOptions:nativeMode && frame && frame.contactOptions || null
+    readonly property int contactCount:contactOptions ? contactOptions.count : 0
+    readonly property bool contactFault:nativeMode && !!pose.contacts && !!frame && !!frame.contactError
+    readonly property real contactWidth:nativeMode && pose.contacts && frame && Number.isFinite(frame.contactSize) ? frame.contactSize : 0
+    readonly property string contactStep:"校验夹持面  "+(contactPicks.length+1)+" / "+contactCount
+    readonly property string contactLabel:contactCount===3?"内切直径":"原始净距"
+    function faceCamera(angle) {
+        yaw=angle;pitch=38;viewId=-1
+        schedule(false)
+    }
     property bool manualSeat:false
     property var previousView:null
     property string seatProblem:""
@@ -29,7 +43,15 @@ Item {
     property int chooseSeq:0
     property var candidateSeat:null
     property string seatTip:""
-    readonly property bool seatFault:!!pose.seat && !!seatProblem
+    readonly property bool relativeSeat:nativeMode && Number.isFinite(blank.stockRefBottomZ)
+    readonly property bool seatBound:!!pose.seat || relativeSeat
+    readonly property bool seatFault:seatBound && !!seatProblem
+    readonly property bool hasBaseTop:nativeMode && !!frame && Number.isFinite(frame.baseTop)
+    readonly property real seatValue:{
+        if(nativeMode && Number.isFinite(blank.stockRefBottomZ))return blank.stockRefBottomZ
+        const z=Number.isFinite(blank.support)?blank.support:0
+        return nativeMode && frame && Number.isFinite(frame.baseTop)?z-frame.baseTop:z
+    }
     readonly property real stockTop:blank.support+blank.h
     function mm(v){return String(Math.round(v*1000)/1000)}
     function seatName(ref){
@@ -41,23 +63,28 @@ Item {
     function resetTools(){
         if(toolScroll && toolScroll.contentItem)toolScroll.contentItem.contentY=0
     }
-    function startSeat(){
+    function startSeat(contact){
         if(!ready || bare || !frame || loadingFile || settingJaws)return
+        if(contact && (!contactOptions || dirtyFrame || inFlight))return
+        selectingContact=!!contact;contactPicks=[]
         previousView={exploded:exploded,yaw:yaw,pitch:pitch,zoom:zoom,id:viewId}
         exploded=false
         seatTip="";note="";chooseSeq=0;hoverSeq=0;candidateSeat=null;manualSeat=false
         if(placing && !stock3d || pitch<8){yaw=121;pitch=48;viewId=-1;zoom=1}
+        if(selectingContact){zoom=Math.max(1.65,zoom);faceCamera(contactOptions.yaw)}
         selectingSeat=true;resetTools();seatMouse.forceActiveFocus();schedule(false)
     }
     function endSeat(accept){
         selectingSeat=false;chooseSeq=0;hoverSeq=0;candidateSeat=null;seatTip="";hoverDelay.stop()
-        if(!accept && previousView){
+        if((!accept || selectingContact) && previousView){
             exploded=previousView.exploded;yaw=previousView.yaw;pitch=previousView.pitch
             zoom=previousView.zoom;viewId=previousView.id
         }
         previousView=null
-        if(accept && placing && !over){stock3d=true;pitch=Math.max(18,pitch)}
-        if(accept)zoom=Math.min(1,zoom)
+        const wasContact=selectingContact
+        selectingContact=false;contactPicks=[]
+        if(accept && !wasContact && placing && !over){stock3d=true;pitch=Math.max(18,pitch)}
+        if(accept && !wasContact)zoom=Math.min(1,zoom)
         resetTools();schedule(false)
     }
     function pickSeat(x,y,confirm){
@@ -66,27 +93,49 @@ Item {
         if(u<0||v<0||u>=1||v>=1)return
         if(confirm)chooseSeq=seq+1
         else hoverSeq=seq+1
-        request("pick",{view:frame.seq,stockSeat:true,x:u,y:v})
+        request("pick",{view:frame.seq,stockSeat:true,highlight:selectingContact && !confirm,x:u,y:v})
     }
     function receiveSeat(m){
         const commit=m.seq===chooseSeq
         if(commit)chooseSeq=0
         if(!selectingSeat || (!commit && m.seq!==hoverSeq) || !frame)return
+        if(m.error && commit && selectingContact){seatTip=m.error;return}
         if(m.error || m.view!==frame.seq || dirtyFrame || inFlight){
             if(commit)seatTip="视图已更新，请重新点选。"
+            return
+        }
+        if(selectingContact){
+            candidateSeat=m.contact?m:null
+            if(!commit)return
+            if(!m.contact){seatTip="请点绿色内侧面，每个活动爪选一个。";return}
+            const next=contactPicks.concat([m.contact])
+            if(Number.isFinite(m.contactSize) && next.length===contactCount){
+                const title=contactLabel+" "+mm(m.contactSize)+" mm"
+                endSeat(true)
+                change({contacts:next},false)
+                notify(title+"，仅用于本机校验。")
+            }else if(Number.isFinite(m.nextYaw) && next.length<contactCount){
+                seatTip="";contactPicks=next;faceCamera(m.nextYaw)
+            }
             return
         }
         candidateSeat=m.seat?m:null
         if(!commit)return
         if(!m.seat){seatTip="请选择绿色的水平承托面，不能选择侧壁或球规。";return}
-        const b=Object.assign({},blank,{support:m.height,included:true})
+        const b=Object.assign({},blank,{support:m.height,included:true,stockRefBottomZ:null})
         seatProblem="";endSeat(true)
         change({seat:m.seat,blank:b},false)
         schedule(false)
     }
-    function inputSupport(n){
-        if(!Number.isFinite(n)||n<0||n>150){notify("支承高度应在 0 至 150 mm 之间。");return}
-        change({seat:null,blank:Object.assign({},blank,{support:n})},false)
+    function inputSupport(n,relative){
+        let offset=null
+        if(relative){
+            if(!hasBaseTop || inFlight || dirtyFrame){notify("请等固定底座更新后再输入。");return}
+            offset=Math.round(n*1000)/1000
+            n=Math.round((frame.baseTop+offset)*1000000)/1000000
+        }
+        if(!Number.isFinite(n)||n<0||n>150){notify("毛坯底面应在台面上方 0 至 150 mm。");return}
+        change({seat:null,blank:Object.assign({},blank,{support:n,stockRefBottomZ:offset})},false)
         manualSeat=false;seatProblem="";schedule(false)
     }
     onSettingJawsChanged:if(started)Qt.callLater(resetTools)
@@ -157,8 +206,10 @@ Item {
             patch.seat=null
             patch.blank=Object.assign({},blank,{included:false})
         }
+        if(pose.contacts && pose.contacts.some(f=>f.owner.layer===id))patch.contacts=null
         change(patch,false)
-        if(patch.blank)notify("已移除基准面所属元件，请重新选面放入毛坯。")
+        if(patch.contacts===null)notify("所属元件已移除，夹持面校验已清除。")
+        else if(patch.blank)notify("已移除基准面所属元件，请重新选面放入毛坯。")
         if(id===picked)selectPart(list.length?list[list.length-1].id:factoryVise?"vise":"table")
         if(!list.length && !jaws)mode=0
     }
@@ -185,7 +236,7 @@ Item {
     function placeStock(){
         if(!hasStock){
             const top=selectedInfo?selectedInfo.top:frame?frame.bounds[1][2]:21
-            editStock({included:true,support:pose.seat?blank.support:jaws?kit.z:Math.max(0,Math.min(150,Math.round(top*1000)/1000))},false)
+            editStock({included:true,support:seatBound?blank.support:jaws?kit.z:Math.max(0,Math.min(150,Math.round(top*1000)/1000))},false)
         }else editStock({included:false},false)
     }
     function clearAll(){
@@ -265,9 +316,11 @@ Item {
             Caption { anchors.centerIn:parent;text:"松开以导入 STEP / STL";font.pixelSize:18;color:bench.teal }
         }
     }
-    // One source of truth for the drag view, the 3D solid, the draft and G54.
+    // Stock motion is shared. Only the legacy mount updates the G54 origin.
     readonly property bool placing: !designing && mode===4 && !selectingSeat
     property bool stock3d: false
+    readonly property bool showStockSolid: hasStock && !over && !selectingSeat &&
+        (settingJaws ? jawPanel.showBlank : placing ? stock3d : designing || nativeMode)
     property bool magnet: true
     property real stockZoom: 1.03
     readonly property var neutral: ({mode:kind==="step"?"center":"fixture",x:0,y:0,round:kit?kit.round:false,w:jaws?kit.span:kind==="step" || pieces.length?50:30,d:kit && kit.round?kit.span:50,h:kind==="h35"||kind==="case35"?20:35,support:kit?kit.z:kind==="h35"?56:20.99,included:!bare})
@@ -280,7 +333,58 @@ Item {
     readonly property real wy: (frame ? frame.wcs[1] : 0)+oy
     readonly property bool over: Math.pow(rx+ox,2)+Math.pow(ry+oy,2)>78*78 || wx < -147 || wx > 9 || wy < -191 || wy > 9
     readonly property string stockSize: (blank.round?"圆坯   Ø"+blank.w:"方坯   "+blank.w+" × "+blank.d)+" × "+blank.h+" mm"
-    readonly property string stockWcs: "X  "+wx.toFixed(3)+"     Y  "+wy.toFixed(3)
+    readonly property var fit: nativeMode && hasStock && !settingJaws && !selectingSeat && !over && !invalid && frame && frame.fit || null
+    function fitMm(v){return (Math.round((Math.abs(v)+1e-9)*100)/100).toFixed(2)+" mm"}
+    function fitAlert(result){
+        if(!result)return ""
+        if(result.stepChange>=.02)return "料底接近台阶边缘"
+        if(!Number.isFinite(result.opening))return "请核对料底高度"
+        if(result.minGap<=-.01)return "投影重叠，请复核"
+        if(result.minGap>=.01)return "有间隙，请复核"
+        return ""
+    }
+    function fitWarning(result){return !!fitAlert(result)}
+    function checkMismatch(size,result){
+        return Number.isFinite(size) && !!result && Math.abs(size+2*result.delta-result.target)>=.01
+    }
+    function checkMessage(size,result){
+        if(!Number.isFinite(size))return ""
+        if(!result)return "初始面间距 "+fitMm(size)+"，仅供本机校验。"
+        const projected=size+2*result.delta
+        if(projected<=0)return "所选面预测交叉，请复核分组。"
+        const diff=projected-result.target
+        const label=(result.groupCount===3?"所选面预估内切直径 ":"所选面预估净距 ")+fitMm(projected)
+        const span=result.groupCount===3?"料径":"料宽"
+        return label+(Math.abs(diff)<.01?"，与"+span+"相符。":"，比"+span+(diff>0?"大 ":"小 ")+fitMm(diff)+"。")
+    }
+    function fitNotice(result,layers){
+        if(!result)return "初始装配 · 暂无建坯预估"
+        const lines=[]
+        if(result.paired){
+            const s=(layers||[]).findIndex(p=>p.id===result.slide)+1
+            const j=(layers||[]).findIndex(p=>p.id===result.insert)+1
+            lines.push(s && j?"第 "+s+" 层滑块带动第 "+j+" 层硬爪":"滑块与硬爪同侧联动")
+        }
+        const gaps=result.sideGaps||[]
+        if(Number.isFinite(result.opening) && result.opening>=0)
+            lines.push((result.groupCount===3?"Hub 预估内切直径 ":"Hub 预估净距 ")+fitMm(result.opening))
+        else if(gaps.some(v=>v===null))lines.push("建坯预估 · 有卡爪未覆盖毛坯高度")
+        else lines.push("建坯预估 · 无法确定净距")
+        const gap=result.minGap
+        if(Number.isFinite(gap)){
+            const both=result.groupCount===2 && gaps.length===2 &&
+                gaps.every(v=>Number.isFinite(v) && v<0) && Math.abs(gaps[0]-gaps[1])<.01
+            if(Math.abs(gap)<.005){
+                if(!result.fromBottom)lines.push("与毛坯的投影间隙约 0 mm")
+            }
+            else if(both)lines.push("每侧投影重叠约 "+fitMm(gap))
+            else lines.push((gap<0?"与毛坯投影最大重叠约 ":"与毛坯投影最小间隙约 ")+fitMm(gap))
+        }
+        if(result.stepChange>=.02)lines.push("料底接近台阶边缘，开度可能跳变 "+fitMm(result.stepChange))
+        return lines.join("\n")
+    }
+    readonly property string stockNotice:hasStock?fitNotice(fit,pieces):"初始装配 · 未放入毛坯"
+    readonly property string stockWcs: "X  "+(nativeMode?ox:wx).toFixed(3)+"     Y  "+(nativeMode?oy:wy).toFixed(3)
     readonly property var resolved: Object.assign({},blank,{x:ox,y:oy})
     function editStock(fields,drag) {
         const b=Object.assign({},blank,fields)
@@ -372,7 +476,7 @@ Item {
         invalid=false;lastFrame=m.seq
         if(!dirtyFrame && !m.selectSeat && !m.jawDraft && !selectingSeat && !settingJaws){
             seatProblem=m.seatError||""
-            if(pose.seat && m.seatHeight!=null && !seatProblem && Math.abs(blank.support-m.seatHeight)>.00001){
+            if(seatBound && m.seatHeight!=null && !seatProblem && Math.abs(blank.support-m.seatHeight)>.00001){
                 // A bound face can move with its parent. Update its derived Z in
                 // the same history step, leaving all XY and thickness fields intact.
                 pose=Object.assign({},pose,{blank:Object.assign({},blank,{support:m.seatHeight})})
@@ -380,6 +484,12 @@ Item {
         }
         frame=m;surface.front=image;presented++
         finishPreview()
+        if(openJawsFor && !dirtyFrame){
+            const id=openJawsFor
+            openJawsFor=""
+            if(nativeMode && visible && controller.editing && controller.editing.id===id && !settingJaws)
+                jawPanel.begin()
+        }
         if(selectingSeat && m.selectSeat && !m.fast && seatMouse.containsMouse && !seatMouse.pressed)
             hoverDelay.restart()
     }
@@ -398,6 +508,7 @@ Item {
         host.invokeCommand("placement."+name,JSON.stringify(data))
     }
     function selectKit(key,cfg) {
+        openJawsFor=""
         if(selectingSeat)endSeat(false)
         seatProblem="";manualSeat=false;resetTools()
         if(jawPanel.opened)jawPanel.closeEditor(false)
@@ -424,8 +535,12 @@ Item {
         const list=pieces.map(p=>key==="table" && p.on==="vise"?detach(p):p)
         kind=key;faces=[];issue="";invalid=false
         const keep=jaws && b.included!==false && b.round===kit.round && b.w>=kit.min && b.w<=kit.max
-        let next=keep?Object.assign({},b,{support:kit.z}):jaws?neutral:list.length?b:undefined
+        let next=keep?Object.assign({},b,{support:relativeSeat?b.support:kit.z}):jaws?neutral:list.length?b:undefined
         pose=Object.assign({},pose,{blank:next,layers:list})
+        if(pose.contacts && (pose.contacts.some(f=>!f.owner.layer) || jaws)){
+            const fresh=Object.assign({},pose);delete fresh.contacts;pose=fresh
+            notify("已更换钳口，夹持面校验已清除。")
+        }
         if(pose.seat && (!pose.seat.owner.layer || !next)){
             const fresh=Object.assign({},pose);delete fresh.seat;pose=fresh
             notify("已更换钳口，请核对夹持基准面。")
@@ -472,7 +587,7 @@ Item {
         const shape=fields.blank && (fields.blank.w!==blank.w || fields.blank.d!==blank.d || fields.blank.h!==blank.h || fields.blank.round!==blank.round)
         pose=result.value;issue="";note="";controller.problem=""
         if(shape)faces=[]
-        if(invalid || shape || !placing || stock3d || !fields.blank) schedule(!!dragging)
+        if(nativeMode || invalid || shape || !placing || stock3d || !fields.blank) schedule(!!dragging)
     }
     function restore(state){
         if(kind!==state.kind)resetPreview()
@@ -493,7 +608,7 @@ Item {
     }
     function resetPose() {
         customEditor=false
-        if(placing){editStock(pose.seat?Object.assign({},neutral,{support:blank.support}):neutral,false); stockZoom=1.03; viewStock(false);return}
+        if(placing){editStock(seatBound?Object.assign({},neutral,{support:blank.support}):neutral,false); stockZoom=1.03; viewStock(false);return}
         change(initial())
         camera(0)
     }
@@ -552,8 +667,9 @@ Item {
                     yaw:bench.placing && !bench.stock3d?90:bench.yaw,
                     pitch:bench.placing && !bench.stock3d?90:bench.pitch,
                     topStock:bench.placing && !bench.stock3d,
-                    selectSeat:bench.selectingSeat,
-                    solidStock:!bench.selectingSeat && (bench.settingJaws?jawPanel.showBlank:(bench.designing || (bench.placing && bench.stock3d))) && bench.hasStock && !bench.over?bench.resolved:null,
+                    selectSeat:bench.selectingSeat,selectContact:bench.selectingContact,
+                    pickedContacts:bench.contactPicks,
+                    solidStock:bench.showStockSolid?bench.resolved:null,
                     designing:bench.designing,exploded:bench.designing && bench.exploded,
                     holdHeight:gizmo.dragging?gizmo.holdHeight:null,
                     zoom:bench.placing && !bench.stock3d?bench.stockZoom:bench.zoom, width:Math.round(surface.width),height:Math.round(surface.height),fast:bench.fast })
@@ -645,7 +761,7 @@ Item {
                 objectName:strip.prefix+"PickSeat";size:13;implicitHeight:34
                 enabled:!!bench.frame && !bench.loadingFile && !bench.invalid
                 Layout.fillWidth:true;Layout.minimumWidth:140
-                text:bench.seatFault?"重新选择夹持基准面":bench.pose.seat?"基准面 Z "+bench.mm(bench.blank.support)+"  ·  重选":"点选夹持基准面"
+                text:bench.seatFault?"重选底面基准":bench.pose.seat?"底面 Z "+bench.mm(bench.blank.support)+"  ·  重选":bench.nativeMode?"点选毛坯底面基准":"点选夹持基准面"
                 active:true;onClicked:bench.startSeat()
             }
             Pill{
@@ -657,24 +773,27 @@ Item {
         }
         RowLayout{
             Layout.fillWidth:true;visible:bench.manualSeat && bench.hasStock
-            Caption{Layout.fillWidth:true;text:"底面距台面";color:bench.ink}
+            Caption{Layout.fillWidth:true;wrapMode:Text.Wrap;text:bench.hasBaseTop || bench.relativeSeat?"底面相对底座顶面":"底面距台面";color:bench.ink}
             NumberBox{
                 objectName:strip.prefix==="stock"?"mountHeight":"designHeight"
-                value:bench.blank.support;implicitWidth:83
-                onPicked:function(n){if(Math.abs(n-bench.blank.support)>.00001)bench.inputSupport(n)}
+                value:bench.seatValue;implicitWidth:83
+                enabled:!bench.relativeSeat || bench.hasBaseTop
+                onPicked:function(n){if(bench.mm(n)!==bench.mm(bench.seatValue))bench.inputSupport(n,bench.hasBaseTop)}
             }
             Caption{text:"mm"}
             Pill{
-                size:12;implicitHeight:29;text:"解绑";visible:!!bench.pose.seat
+                size:12;implicitHeight:29;text:"解绑";visible:bench.seatBound
                 onClicked:bench.inputSupport(bench.blank.support)
             }
         }
         Caption{
             objectName:strip.prefix+"SeatSummary";Layout.fillWidth:true
-            visible:bench.hasStock && !bench.manualSeat
+            visible:bench.hasStock && (!bench.manualSeat || bench.hasBaseTop)
             font.pixelSize:12;color:bench.seatFault?"#a34116":bench.pose.seat?bench.teal:bench.muted
             wrapMode:Text.Wrap
-            text:bench.seatFault?"基准面失效，请重选":(bench.pose.seat?"底面随基准":"底面 Z "+bench.mm(bench.blank.support))+"   ·   顶面 Z "+bench.mm(bench.stockTop)+" mm"
+            text:bench.seatFault?bench.seatProblem:bench.hasBaseTop && bench.manualSeat?
+                "正值向上，负值向下。底面 Z "+bench.mm(bench.blank.support)+" mm":
+                (bench.hasBaseTop?"相对底座顶面 "+(bench.seatValue>0.0005?"+":"")+bench.mm(bench.seatValue):bench.pose.seat?"底面随基准":"底面 Z "+bench.mm(bench.blank.support))+"   ·   顶面 Z "+bench.mm(bench.stockTop)+" mm"
         }
     }
     component VectorGrip: Item {
@@ -767,7 +886,7 @@ Item {
             }
             Caption{
                 Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize:12
-                text:bench.width<580?"":bench.designing?"支持多选或拖入多个模型":bench.placing?"移动蓝色毛坯，G54 同步更新":"选择旋转、移动、翻面或基准"
+                text:bench.width<580?"":bench.designing?"支持多选或拖入多个模型":bench.placing?(bench.nativeMode?"拖动毛坯或输入 X、Y 偏移":"移动蓝色毛坯，G54 同步更新"):"选择旋转、移动、翻面或基准"
             }
             Pill{objectName:"undo";text:"撤销";enabled:bench.history.length>0;size:13;implicitWidth:48;onClicked:bench.undo()}
             Pill{objectName:"redo";text:"重做";enabled:bench.future.length>0;size:13;implicitWidth:48;onClicked:bench.redo()}
@@ -800,7 +919,7 @@ Item {
                     anchors{top:parent.top;left:parent.left;right:parent.right;margins:13}
                     spacing:4
                     Caption{
-                        text:bench.selectingSeat?"选择夹持基准面":bench.title;Layout.fillWidth:true;elide:Text.ElideMiddle
+                        text:bench.selectingContact?bench.contactStep:bench.selectingSeat?(bench.nativeMode?"选择毛坯底面基准":"选择夹持基准面"):bench.title;Layout.fillWidth:true;elide:Text.ElideMiddle
                         color:bench.ink;font.weight:Font.DemiBold;font.pixelSize:14
                     }
                     Caption{
@@ -816,7 +935,8 @@ Item {
                     }
                     Caption{
                         visible:!bench.selectingSeat && !bench.hit && (!bench.pieces.length || bench.settingJaws)
-                        text:bench.designing?(bench.exploded?"分解视图":"装配视图"):bench.placing?(bench.stock3d?"立体装配":"仿真 XY 平面"):"台面坐标"
+                        text:bench.nativeMode && bench.settingJaws?"初始装配":bench.designing?(bench.exploded?"分解视图":bench.nativeMode && bench.fit?"建坯预估":"装配视图"):
+                             bench.placing?(bench.stock3d?"立体装配":bench.nativeMode?"毛坯位置预览":"仿真 XY 平面"):"台面坐标"
                         font.pixelSize:12
                     }
                     Pill{
@@ -988,7 +1108,7 @@ Item {
                             Rectangle{x:-1;y:-6;height:12;width:2;color:"white"}
                             Rectangle{
                                 width:46;height:21;radius:5;x:-23;y:-36;color:bench.over?"#b23319":"#0c4484"
-                                Caption{anchors.centerIn:parent;text:"G54";color:"white";font.pixelSize:12;font.bold:true}
+                                Caption{anchors.centerIn:parent;text:bench.nativeMode?"料心":"G54";color:"white";font.pixelSize:12;font.bold:true}
                             }
                         }
                         MouseArea{
@@ -1070,13 +1190,20 @@ Item {
                         onCanceled:{spinning=false;bench.schedule(false)}
                         onExited:bench.candidateSeat=null
                         onWheel:w=>{bench.candidateSeat=null;bench.zoomBy(w.angleDelta.y>0?1.12:1/1.12);w.accepted=true}
+                        Image{
+                            objectName:"contactHighlight";anchors.fill:parent;cache:false
+                            visible:bench.selectingContact && !seatMouse.spinning && !bench.inFlight && !bench.dirtyFrame
+                            source:visible && bench.candidateSeat && bench.candidateSeat.highlight || ""
+                        }
                         Rectangle{
                             visible:!!bench.candidateSeat && !seatMouse.spinning && !bench.inFlight
                             x:Math.min(parent.width-width-5,Math.max(5,seatMouse.mouseX+14))
                             y:seatMouse.mouseY>45?seatMouse.mouseY-height-10:seatMouse.mouseY+16
                             height:29;width:tip.implicitWidth+20;radius:8;color:"#005f54"
                             Caption{id:tip;anchors.centerIn:parent;color:"white";font.weight:Font.DemiBold
-                                text:bench.candidateSeat?"Z "+bench.mm(bench.candidateSeat.height)+" mm":""}
+                                text:!bench.candidateSeat?"":bench.selectingContact?
+                                    (Number.isFinite(bench.candidateSeat.contactSize)?bench.contactLabel+" "+bench.mm(bench.candidateSeat.contactSize)+" mm":"点选第 "+(bench.contactPicks.length+1)+" 面"):
+                                    "Z "+bench.mm(bench.candidateSeat.height)+" mm"}
                         }
                     }
                     Row {
@@ -1091,7 +1218,7 @@ Item {
                     anchors{bottom:parent.bottom;left:parent.left;right:parent.right;margins:13}
                     spacing:3
                     Repeater{
-                        model:bench.selectingSeat?["立体","俯视"]:bench.placing?["俯视摆放","立体检查"]:["立体","俯视","正视","右视"]
+                        model:bench.selectingContact?["立体","换侧"]:bench.selectingSeat?["立体","俯视"]:bench.placing?["俯视摆放","立体检查"]:["立体","俯视","正视","右视"]
                         delegate:Pill{
                             required property int index
                             required property string modelData
@@ -1101,12 +1228,18 @@ Item {
                             implicitWidth:bench.placing?80:Math.min(54,(stage.width-42)/4)
                             implicitHeight:32
                             active:bench.placing?(index===1)===bench.stock3d:bench.viewId===index;flatStyle:!active
-                            onClicked:bench.placing?bench.viewStock(index===1):bench.camera(index)
+                            onClicked:{
+                                if(bench.selectingContact && index===1)bench.faceCamera((bench.yaw+(bench.contactCount===3?120:180))%360)
+                                else if(bench.placing)bench.viewStock(index===1)
+                                else bench.camera(index)
+                            }
                         }
                     }
                     Item{ Layout.fillWidth:true }
                     Caption{
-                        text:bench.selectingSeat?"点绿色面放置毛坯":bench.settingJaws?(jawPanel.assigning?"点选实体分组":"拖动箭头调节开度"):bench.manipulating?"拖零件移动 · 拖空白转视角":bench.placing?(stage.width>490?"拖动蓝色毛坯 · 方向键微调":"拖动蓝色毛坯"):bench.mode===1?"拖动彩色轴移动夹具":stage.width>475?"拖动转动视角 · 滚轮缩放":"拖动转动视角"
+                        text:bench.selectingContact?"点绿色内侧面":bench.selectingSeat?"点绿色面放置毛坯":
+                            bench.settingJaws?(bench.nativeMode && jawPanel.measuring?"选面确定开合方向":jawPanel.assigning?"点选实体分组":bench.nativeMode?"拖动空白处旋转视图":"拖动箭头调节开度"):
+                            bench.manipulating?"拖零件移动 · 拖空白转视角":bench.placing?(stage.width>490?"拖动蓝色毛坯 · 方向键微调":"拖动蓝色毛坯"):bench.mode===1?"拖动彩色轴移动夹具":stage.width>475?"拖动转动视角 · 滚轮缩放":"拖动转动视角"
                         font.pixelSize:12;visible:stage.width>(bench.selectingSeat?255:425)
                     }
                 }
@@ -1132,12 +1265,15 @@ Item {
                     id:seatHelp;visible:bench.selectingSeat;spacing:11
                     anchors{left:parent.left;right:parent.right;top:parent.top;margins:bench.narrow?11:16}
                     readonly property bool hovered:!!bench.candidateSeat
-                    readonly property real planeHeight:hovered?bench.candidateSeat.height:bench.blank.support
-                    Caption{Layout.fillWidth:true;text:"夹持基准面";font.pixelSize:17;font.weight:Font.DemiBold;color:bench.ink}
+                    readonly property real planeHeight:hovered && !bench.selectingContact?bench.candidateSeat.height:bench.blank.support
+                    Caption{Layout.fillWidth:true;text:bench.selectingContact?"校验夹持面":bench.nativeMode?"毛坯底面基准":"夹持基准面";font.pixelSize:17;font.weight:Font.DemiBold;color:bench.ink}
                     Caption{Layout.fillWidth:true;wrapMode:Text.Wrap
-                        text:bench.seatTip || "点击绿色水平面，让毛坯底面与它等高。X、Y 和卡爪开度保持不变。"
+                        text:bench.seatTip || (bench.selectingContact?
+                            (bench.contactPicks.length?"已转到下一爪。点同一台阶的绿色内侧面。":"点选初始装配上的绿色内侧面。仅核对建坯后面间距，不改变开度。"):
+                            (bench.nativeMode && bench.controller.release133?"点选绿色承托面。毛坯底面随之定位，平口双爪按新高度重新预估。":"点击绿色水平面，让毛坯底面与它等高。X、Y 保持不变。"))
                         color:bench.seatTip?"#a34215":bench.muted}
                     Rectangle{
+                        visible:!bench.selectingContact
                         Layout.fillWidth:true;implicitHeight:180;color:"#f3f8fa";radius:9
                         readonly property int level:Math.max(68,Math.round(45+80*bench.blank.h/Math.max(1,seatHelp.planeHeight+bench.blank.h)))
                         Rectangle{x:12;y:parent.level;width:Math.round(parent.width*.42);height:148-y;radius:3;color:"#abc0cb"}
@@ -1149,10 +1285,32 @@ Item {
                         Caption{x:Math.round(parent.width*.52);y:parent.level-8;text:"基准 Z "+bench.mm(seatHelp.planeHeight);font.weight:Font.DemiBold;color:bench.teal}
                         Caption{x:Math.round(parent.width*.52);y:154;text:"C 转盘  Z 0";font.pixelSize:12}
                     }
+                    RowLayout{
+                        visible:bench.selectingContact;Layout.fillWidth:true
+                        Repeater{
+                            model:bench.selectingContact?bench.contactCount:0
+                            delegate:Rectangle{
+                                required property int index
+                                readonly property bool picked:index<bench.contactPicks.length
+                                Layout.fillWidth:true;implicitHeight:38;radius:7
+                                color:picked?"#fff0d1":index===bench.contactPicks.length?"#dcf5ef":"#f1f5f8"
+                                Caption{anchors.centerIn:parent;text:parent.picked?"已选":"第 "+(parent.index+1)+" 面";color:parent.picked?"#8c5104":bench.teal}
+                            }
+                        }
+                    }
+                    Caption{
+                        visible:bench.selectingContact;Layout.fillWidth:true;wrapMode:Text.Wrap;font.weight:Font.DemiBold;color:bench.teal
+                        text:bench.selectingContact && bench.candidateSeat && Number.isFinite(bench.candidateSeat.contactSize)?
+                            bench.contactLabel+" "+bench.mm(bench.candidateSeat.contactSize)+" mm":""
+                    }
                     Caption{
                         Layout.fillWidth:true;elide:Text.ElideMiddle;font.pixelSize:13
-                        text:seatHelp.hovered?bench.seatName(bench.candidateSeat.seat):"拖动旋转视图，滚轮放大查找台阶。"
+                        text:seatHelp.hovered?bench.seatName(bench.selectingContact?bench.candidateSeat.contact:bench.candidateSeat.seat):"拖动旋转视图，滚轮放大查找台阶。"
                         color:seatHelp.hovered?bench.teal:bench.muted
+                    }
+                    Pill{
+                        visible:bench.selectingContact && bench.contactPicks.length>0;Layout.fillWidth:true
+                        text:"从第一面重选";onClicked:{bench.contactPicks=[];bench.seatTip="";bench.faceCamera(bench.contactOptions.yaw)}
                     }
                 }
                 JawControl{
@@ -1182,10 +1340,35 @@ Item {
                         }
                         RowLayout{
                             visible:!bench.bare;Layout.fillWidth:true
-                            Caption{Layout.fillWidth:true;elide:Text.ElideRight;text:bench.hasStock?bench.stockSize:"毛坯";color:"#225a8f";font.weight:Font.DemiBold}
+                            Caption{Layout.fillWidth:true;elide:Text.ElideRight;text:(bench.nativeMode?"参考":"")+(bench.hasStock?bench.stockSize:"毛坯");color:"#225a8f";font.weight:Font.DemiBold}
                             Pill{objectName:"layer0";text:bench.hasStock?"移除毛坯":"＋ 放入毛坯";size:12;implicitHeight:27;onClicked:bench.placeStock()}
                         }
+                        Caption{
+                            objectName:"designStockNotice";visible:bench.nativeMode && !bench.bare
+                            Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:13;color:bench.fitWarning(bench.fit)?"#a33c13":"#285a80"
+                            text:bench.stockNotice
+                        }
                         SeatControls{prefix:"design";visible:!bench.bare}
+                        RowLayout{
+                            Layout.fillWidth:true;spacing:5
+                            visible:bench.nativeMode && (!!bench.contactOptions || !!bench.pose.contacts)
+                            Pill{
+                                objectName:"designPickContact";Layout.fillWidth:true;size:13;implicitHeight:34
+                                enabled:!!bench.contactOptions && !bench.inFlight && !bench.dirtyFrame && !bench.loadingFile
+                                text:bench.contactFault?"重新校验夹持面":bench.contactWidth?"重选校验面":"校验夹持面（可选）"
+                                onClicked:bench.startSeat(true)
+                            }
+                            Pill{
+                                objectName:"clearContact";visible:!!bench.pose.contacts;size:12;implicitHeight:32
+                                text:"清除";onClicked:bench.change({contacts:null},false)
+                            }
+                        }
+                        Caption{
+                            objectName:"contactStatus";Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12
+                            color:bench.contactFault || bench.checkMismatch(bench.contactWidth,bench.fit)?"#98410d":bench.muted
+                            visible:bench.nativeMode && !!bench.pose.contacts
+                            text:bench.contactFault?"校验面已失效，保存时会清除。":bench.checkMessage(bench.frame && bench.frame.contactSize,bench.fit)
+                        }
                         ListView{
                             id:rows
                             visible:count>0;Layout.fillWidth:true
@@ -1357,7 +1540,7 @@ Item {
                         }
                         Caption{
                             Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12
-                            text:bench.selectedInfo?"元件底面 "+bench.selectedInfo.bottom.toFixed(1)+" mm     ·     顶面 "+bench.selectedInfo.top.toFixed(1)+" mm":bench.kind==="table"?"可拖入多个 STEP 文件，或添加官方虎钳底座。":bench.kind==="vise"?"选中官方虎钳底座后可配置钳口。":bench.jaws && bench.frame && !bench.invalid?"单侧行程  "+bench.frame.travel.toFixed(2)+" mm":"可在装配定位里调整基准和毛坯。"
+                            text:bench.selectedInfo?"元件底面 "+bench.selectedInfo.bottom.toFixed(1)+" mm     ·     顶面 "+bench.selectedInfo.top.toFixed(1)+" mm":bench.kind==="table"?"可拖入多个 STEP 文件，或添加官方虎钳底座。":bench.kind==="vise"?"选中官方虎钳底座后可配置钳口。":!bench.nativeMode && bench.jaws && bench.frame && !bench.invalid?"单侧行程  "+bench.frame.travel.toFixed(2)+" mm":"可在装配定位里调整基准和毛坯。"
                         }
                         Item{Layout.fillHeight:true;implicitHeight:1}
                         Pill{
@@ -1392,12 +1575,16 @@ Item {
                         spacing:bench.narrow?6:9
                         RowLayout{
                             Layout.fillWidth:true
-                            Caption{text:"摆放毛坯";font.pixelSize:17;font.weight:Font.DemiBold;color:bench.ink}
+                            Caption{text:bench.nativeMode?"参考毛坯":"摆放毛坯";font.pixelSize:17;font.weight:Font.DemiBold;color:bench.ink}
                             Item{Layout.fillWidth:true}
                             Pill{objectName:"cube";enabled:!bench.jaws || !bench.kit.round;text:"方坯";active:!bench.blank.round;implicitHeight:32;onClicked:bench.editStock({round:false},false)}
                             Pill{objectName:"round";enabled:!bench.jaws || bench.kit.round;text:"圆坯";active:bench.blank.round;implicitHeight:32;onClicked:bench.editStock({round:true},false)}
                         }
-                        Caption{text:"拖动蓝色毛坯，G54 跟随顶面中心。";font.pixelSize:13;wrapMode:Text.Wrap;Layout.fillWidth:true}
+                        Caption{
+                            objectName:"positionStockNotice";text:bench.nativeMode?bench.stockNotice:"拖动蓝色毛坯，G54 跟随顶面中心。"
+                            color:bench.fitWarning(bench.fit)?"#a33c13":bench.muted
+                            font.pixelSize:13;wrapMode:Text.Wrap;Layout.fillWidth:true
+                        }
                         RowLayout {
                             Layout.fillWidth:true;spacing:7
                             Repeater{
@@ -1425,7 +1612,7 @@ Item {
                         Rule{}
                         RowLayout{
                             Layout.fillWidth:true
-                            Caption{text:"偏移量  ·  mm";color:bench.ink;font.weight:Font.DemiBold}
+                            Caption{text:bench.nativeMode?"毛坯偏移  ·  mm":"偏移量  ·  mm";color:bench.ink;font.weight:Font.DemiBold}
                             Item{Layout.fillWidth:true}
                             Pill{objectName:"magnet";text:bench.magnet?"吸附  开":"吸附  关";active:bench.magnet;size:12;implicitHeight:27;onClicked:bench.magnet=!bench.magnet}
                         }
@@ -1446,7 +1633,7 @@ Item {
                             Layout.fillWidth:true;implicitHeight:58;radius:8;color:bench.over?"#fff0e8":"#eaf3ff"
                             Column{
                                 anchors.verticalCenter:parent.verticalCenter;x:11;width:parent.width-22;spacing:3
-                                Caption{text:"仿真 G54    ·    A 0°  /  C 0°";font.pixelSize:12}
+                                Caption{text:bench.nativeMode?"毛坯偏移    ·    相对原厂中心 (mm)":"仿真 G54    ·    A 0°  /  C 0°";font.pixelSize:12}
                                 Caption{
                                     objectName:"liveWcs";width:parent.width;wrapMode:Text.Wrap
                                     font.pixelSize:width<240?12:15;font.weight:Font.DemiBold;color:bench.over?"#b03d16":"#155497"
@@ -1456,8 +1643,8 @@ Item {
                         }
                         Caption{
                             Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12
-                            text:bench.blank.mode==="manual"?"偏心不改变钳口中心，请核对夹持面和刀路。":"重启后请在 Hub 按相同尺寸建坯。"
-                            color:bench.blank.mode==="manual"?"#995319":bench.muted
+                            text:bench.nativeMode?"只移动毛坯，仿真 G54 XY 不跟随。":bench.blank.mode==="manual"?"偏心不改变钳口中心，请核对夹持面和刀路。":"重启后请在 Hub 按相同尺寸建坯。"
+                            color:bench.nativeMode || bench.blank.mode==="manual"?"#995319":bench.muted
                         }
                     }
                     ColumnLayout {
@@ -1745,7 +1932,8 @@ Item {
             id:feedback
             Layout.fillWidth:true
             implicitHeight:Math.max(42,feedbackText.implicitHeight+20)
-            readonly property bool warning:bench.seatFault || bench.over || bench.notSolid || bench.controller.phase==="error" || bench.hit || bench.issue!=="" || bench.clearance<-.001
+            readonly property bool warning:bench.contactFault || bench.seatFault || bench.over || bench.notSolid || bench.controller.phase==="error" || bench.hit || bench.issue!=="" || bench.clearance<-.001 ||
+                (!bench.designing && !bench.placing && bench.fitWarning(bench.fit))
             color:warning?"#fff1e9":"#f4f8f9";radius:9
             RowLayout {
                 id:feedbackText
@@ -1757,10 +1945,13 @@ Item {
                     wrapMode:Text.Wrap
                     font.pixelSize:13
                     color:feedback.warning?"#9e3d12":bench.muted
-                    text:bench.issue || (bench.selectingSeat?"选面时暂时隐藏毛坯，按 Esc 取消。":bench.seatFault?bench.seatProblem:bench.over?"毛坯中心越界，请调整位置或选择原厂居中。":bench.notSolid?"模型有开放边，仅供预览。请导入封闭实体。":
+                    text:bench.issue || (bench.selectingSeat?"选面时暂时隐藏毛坯，按 Esc 取消。":bench.contactFault?"侧面校验已失效，可重选或直接保存。":bench.seatFault?bench.seatProblem:bench.over?"毛坯中心越界，请调整位置或选择原厂居中。":bench.notSolid?"模型有开放边，仅供预览。请导入封闭实体。":
                         bench.hit?"夹具与固定球规相交，请移动或旋转夹具。":
                         Math.abs(bench.clearance)>.001?"底面未贴合转盘。请在「移动」中选择「落到台面」。":
-                        bench.designing?"分解只改变视图。保存方案后可在「夹具方案」里切换。":
+                        bench.nativeMode && bench.settingJaws?"按初始装配分组，拖动可旋转视图。":
+                        bench.designing?(bench.nativeMode?(bench.exploded?"分解只改变视图。":"保存后可在「夹具方案」查看同步结果。"):"分解只改变视图。保存方案后可在「夹具方案」里切换。"):
+                        bench.nativeMode && bench.placing && bench.stock3d?"拖动蓝色毛坯调整位置，拖动空白处旋转视图。":
+                        bench.nativeMode && !bench.placing && !bench.bare?bench.stockNotice:
                         bench.placing?(bench.blank.mode==="fixture"?"已对齐夹具基准。按住 Alt 拖动可临时关闭吸附。":"白菱形为夹具基准，十字线交点为原厂中心。"):"校准球规固定在 C 转盘上。")
                 }
                 Pill{
@@ -1768,7 +1959,7 @@ Item {
                     text:"撤销";enabled:bench.history.length>0;onClicked:bench.undo();implicitHeight:29;size:13
                 }
                 Caption{
-                    visible:bench.width>=740 && !bench.designing && !bench.selectingSeat
+                    visible:bench.width>=740 && !bench.designing && !bench.selectingSeat && !(bench.nativeMode && bench.settingJaws)
                     text:bench.placing?bench.stockSize:"X  "+bench.signText(bench.pose.dx)+"      Y  "+bench.signText(bench.pose.dy)+"      Z  "+bench.signText(bench.pose.dz)+"   mm     |     "+bench.pose.normal+" 朝上     "+bench.signText(bench.pose.rotation)+"°"
                     color:bench.ink;font.weight:Font.Medium
                 }

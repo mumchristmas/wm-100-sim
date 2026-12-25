@@ -47,6 +47,18 @@ fn sandbox() -> ResultX<PathBuf> {
 // Only the host image identifies an installation. Never accept a working directory,
 // a path from the UI, or a path argument to the elevated companion.
 pub fn hub_directory(image: &Path) -> ResultX<PathBuf> {
+    let dir = image_directory(image)?;
+    tree(&dir)?;
+    Ok(dir)
+}
+
+// Read-only lookup for individually SHA-pinned resources. Synced SDK files
+// may be Windows cloud placeholders. Never use this path for an install.
+#[cfg(feature = "native-preview")]
+pub fn resource_directory() -> ResultX<PathBuf> {
+    image_directory(&std::env::current_exe()?)
+}
+fn image_directory(image: &Path) -> ResultX<PathBuf> {
     #[cfg(feature = "isolated")]
     let fixture_image = {
         let host = PathBuf::from(std::env::var_os("WM100_TEST_HOST").ok_or("test host missing")?);
@@ -68,7 +80,11 @@ pub fn hub_directory(image: &Path) -> ResultX<PathBuf> {
             && image
                 .file_name()
                 .is_some_and(|n| n.eq_ignore_ascii_case("XrizoHub.exe")),
-        "此窗口仅支持预览。请在 XrizoHub 1.3.1 水冷版中启用。",
+        if cfg!(feature = "native-preview") {
+            "此窗口仅支持预览。请在Hub 1.3.3 正式版（水冷机型） 中启用。"
+        } else {
+            "此窗口仅支持预览。请在 XrizoHub 1.3.1 水冷版中启用。"
+        },
     )?;
     let dir = image.parent().ok_or("无法确定当前 Hub 所在目录。")?;
     #[cfg(all(feature = "replica", not(feature = "isolated")))]
@@ -76,7 +92,6 @@ pub fn hub_directory(image: &Path) -> ResultX<PathBuf> {
         dir.starts_with(replica_root()?),
         "副本插件只允许在实验目录运行。",
     )?;
-    tree(dir)?;
     Ok(dir.to_owned())
 }
 
@@ -134,6 +149,24 @@ pub fn guard_location() -> ResultX<PathBuf> {
     Ok(p)
 }
 
+// Follow the Windows Documents known folder (including relocated profiles).
+// The isolated ABI host has its own Documents, never a path supplied by QML.
+fn documents() -> ResultX<PathBuf> {
+    #[cfg(feature = "isolated")]
+    {
+        Ok(sandbox()?.join("Documents"))
+    }
+    #[cfg(not(feature = "isolated"))]
+    {
+        folder(CSIDL_PERSONAL)
+    }
+}
+
+#[cfg(feature = "native-preview")]
+pub fn fixture_library() -> ResultX<PathBuf> {
+    Ok(documents()?.join("XrizoHub/Data/Fixture"))
+}
+
 pub fn extension_roots(hub: &Path) -> Vec<PathBuf> {
     let mut roots = vec![];
     // An in-place DLL lives under <extensions>/<plugin>/bin/win32-x64.
@@ -144,12 +177,8 @@ pub fn extension_roots(hub: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    #[cfg(feature = "isolated")]
-    let docs = sandbox().map(|p| p.join("Documents"));
-    #[cfg(not(feature = "isolated"))]
-    let docs = folder(CSIDL_PERSONAL);
     // Shadow DLLs have no sibling plugins. Ask Windows for redirected Documents.
-    if let Ok(d) = docs {
+    if let Ok(d) = documents() {
         roots.push(d.join("XrizoHub/Extensions"));
     }
     roots.push(hub.join("Extensions"));

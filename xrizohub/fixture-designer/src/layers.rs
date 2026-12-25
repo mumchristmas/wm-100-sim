@@ -104,8 +104,10 @@ impl Part {
             })
             .collect();
         let guide: Vec<_> = self.guide.iter().map(|&q| at(q)).collect();
+        // The third row projects any local opening axis onto the table normal.
+        let table_normal = compose(pose.r, self.r)[2];
         json!({"id":self.id,"motion":self.motion,"handles":handles,"guide":guide,"pivot":point,"axes":axes,"yaw":self.yaw,"closed":self.closed,
-               "size":self.dimensions(),"center":[self.center[0],self.center[1],self.center[2]+21.],
+               "tableNormal":table_normal,"size":self.dimensions(),"center":[self.center[0],self.center[1],self.center[2]+21.],
                "bottom":self.lo[2]+21.,"top":self.hi[2]+21.,"source":self.source})
     }
     fn export(&self, pose: &Pose) -> Value {
@@ -277,8 +279,11 @@ pub(super) fn pick(viewer: &Viewer, v: &Value) -> ResultX<Value> {
     )?;
     let g = model(snap)?;
     let c = &snap["config"];
-    let sel = viewer.selected(g, snap)?;
+    let mut sel = viewer.selected(g, snap)?;
     let pose = Pose::new(g, c, &sel)?;
+    if show_fitted(snap) && seat::check(viewer, g, c, &sel, &pose).is_ok() {
+        fit_for_display(viewer, g, c, &mut sel, &pose);
+    }
     let cam = Camera::new(snap, &pose, false);
     let x = number(&v["x"], 4.)? as f32 * cam.w as f32;
     let y = number(&v["y"], 4.)? as f32 * cam.h as f32;

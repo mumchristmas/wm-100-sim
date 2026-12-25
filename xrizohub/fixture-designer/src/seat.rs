@@ -2,7 +2,10 @@
 //! jaw and table transforms. No XY motion, work offset or stock height is inferred.
 use super::*;
 
-fn solids<'a>(g: usize, parts: &'a layers::Selection<'_>) -> impl Iterator<Item = &'a Solid> {
+pub(super) fn solids<'a>(
+    g: usize,
+    parts: &'a layers::Selection<'_>,
+) -> impl Iterator<Item = &'a Solid> {
     scene()
         .solids
         .iter()
@@ -12,7 +15,7 @@ fn solids<'a>(g: usize, parts: &'a layers::Selection<'_>) -> impl Iterator<Item 
 
 // Instance IDs survive reordering. Mesh stamps prevent a new tessellation
 // from silently reusing an unrelated triangle. Built-ins have immutable slots.
-fn owners(g: usize, parts: &layers::Selection<'_>) -> Vec<Value> {
+pub(super) fn owners(g: usize, parts: &layers::Selection<'_>) -> Vec<Value> {
     let builtin = solids(g, parts).count() - parts.parts.len();
     let mut list = Vec::with_capacity(builtin + parts.parts.len());
     if builtin > 0 {
@@ -53,8 +56,20 @@ pub(super) fn resolve(
     c: &Value,
     parts: &layers::Selection<'_>,
     pose: &Pose,
+    base_top: Option<f64>,
 ) -> ResultX<Option<f64>> {
     let seat = &c["seat"];
+    let offset = &c["blank"]["stockRefBottomZ"];
+    if cfg!(feature = "native-preview") && !offset.is_null() {
+        ensure(seat.is_null(), "请仅保留点选面或手动底座偏移。")?;
+        let top = base_top.ok_or("固定底座不可用，请重新分组或解除底面绑定。")?;
+        let z = ((top + number(offset, 1500.)?) * 1e6).round() / 1e6;
+        ensure(
+            (0.0..=150.).contains(&z),
+            "底面超出台面上方 0 至 150 mm，请调整底座偏移。",
+        )?;
+        return Ok(Some(z));
+    }
     if seat.is_null() {
         return Ok(None);
     }
@@ -73,12 +88,21 @@ pub(super) fn resolve(
 }
 
 pub(super) fn check(
+    _viewer: &Viewer,
     g: usize,
     c: &Value,
     parts: &layers::Selection<'_>,
     pose: &Pose,
 ) -> ResultX<()> {
-    if let Some(z) = resolve(g, c, parts, pose)? {
+    #[cfg(feature = "native-preview")]
+    let base = if c["blank"]["stockRefBottomZ"].is_null() {
+        None
+    } else {
+        Some(native::base_top(_viewer, g, c, parts, pose)?)
+    };
+    #[cfg(not(feature = "native-preview"))]
+    let base = None;
+    if let Some(z) = resolve(g, c, parts, pose, base)? {
         ensure(
             (number(&c["blank"]["support"], 150.)? - z).abs() < 0.00001,
             "基准面高度已改变，请重新预览后保存。",
@@ -99,6 +123,8 @@ pub(super) struct Picker {
     height: usize,
     owners: Vec<Value>,
     faces: Vec<Face>,
+    #[cfg(feature = "native-preview")]
+    pub contact: Option<native::contact::Selector>,
     pub pixels: Vec<u32>,
 }
 impl Picker {
@@ -110,19 +136,25 @@ impl Picker {
             height: cam.h,
             owners: owners(g, sel),
             faces: vec![],
+            #[cfg(feature = "native-preview")]
+            contact: None,
             pixels: vec![],
         }
     }
-    pub fn record(&mut self, slot: usize, s: &Solid, face: usize, p: &Pose) -> u32 {
+    pub fn record(&mut self, slot: usize, s: &Solid, face: usize, p: &Pose) -> (usize, u32) {
+        #[cfg(feature = "native-preview")]
+        if let Some(selector) = &mut self.contact {
+            return selector.mark(slot, face);
+        }
         if let Some(z) = height(s, face, p) {
             self.faces.push(Face {
                 solid: slot,
                 face,
                 z,
             });
-            self.faces.len() as u32
+            (15, self.faces.len() as u32)
         } else {
-            0
+            (2, 0)
         }
     }
     pub fn hit(&self, v: &Value) -> ResultX<Value> {
@@ -141,6 +173,31 @@ impl Picker {
             .pixels
             .get(y * self.width + x)
             .ok_or("待视图刷新后再试。")? as usize;
+        #[cfg(feature = "native-preview")]
+        if let Some(selector) = &self.contact {
+            // A narrow tooth land may cover just one antialiasing sample.
+            // Prefer an exact hit. The fallback searches only visible pixels.
+            let mut nearest = id;
+            if nearest == 0 {
+                let mut best = 37;
+                for j in y.saturating_sub(6)..=(y + 6).min(self.height - 1) {
+                    for i in x.saturating_sub(6)..=(x + 6).min(self.width - 1) {
+                        let distance = i.abs_diff(x).pow(2) + j.abs_diff(y).pow(2);
+                        let hit = self.pixels[j * self.width + i];
+                        if distance < best && hit != 0 {
+                            best = distance;
+                            nearest = hit as usize;
+                        }
+                    }
+                }
+            }
+            return selector.hit(
+                nearest,
+                &self.owners,
+                &self.seq,
+                (v["highlight"] == true).then_some(self.pixels.as_slice()),
+            );
+        }
         if id == 0 {
             return Ok(json!({"view":self.seq,"seat":null}));
         }
