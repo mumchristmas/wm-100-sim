@@ -29,7 +29,7 @@ impl Session {
             return;
         }
         self.phase = "busy";
-        self.message = "正在核对 Hub 组件和水冷机型资源…".into();
+        self.message = "正在核对 Hub 组件和机型资源…".into();
         match std::thread::Builder::new()
             .name("wm-native-check".into())
             .spawn(|| store::check_native().map_err(|e| e.to_string()))
@@ -52,8 +52,14 @@ impl Session {
             {
                 Ok(()) => {
                     self.phase = "native";
-                    self.message =
-                        "保存后自动同步到 Hub 夹具库。在「机床仿真 → 切换夹具」中选择使用。".into();
+                    self.message = if store::air_missing() {
+                        "XM-100 资源缺失或版本不符，仍可使用 WM-100。请核对 Hub 安装目录。"
+                    } else if store::air_ready() {
+                        "同一工装可换转盘。保存后到「机床仿真」核对机型，再点「更换夹具」。"
+                    } else {
+                        "保存后自动同步到 Hub 夹具库。在「机床仿真 → 更换夹具」中选择使用。"
+                    }
+                    .into();
                 }
                 Err(e) => {
                     self.phase = "error";
@@ -68,7 +74,7 @@ impl Session {
     pub fn status(&self) -> Value {
         json!({
             "topic":"wm100.fixture","version":env!("WM100FX_VERSION"),
-            "native":true,"release133":store::release_133(),"nativeReady":self.ready(),"phase":self.phase,"message":self.message,
+            "native":true,"xmReady":self.ready() && store::air_ready(),"release133":store::release_133(),"nativeReady":self.ready(),"phase":self.phase,"message":self.message,
             "backup":false,"mounted":false,"active":"","restartRequired":false,"restarting":false
         })
     }

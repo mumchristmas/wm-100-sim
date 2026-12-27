@@ -46,7 +46,7 @@ impl Worker {
         body.to_string()
     }
     fn request(&mut self, cmd: &str, payload: &str, ready: bool) -> ResultX<Value> {
-        ensure(ready, "请先核对Hub 1.3.3 正式版（水冷机型）。")?;
+        ensure(ready, "请先核对 Hub 版本和机型资源。")?;
         if cmd != "placement.nativePoll" {
             if self.job.as_ref().is_some_and(|j| j.is_finished()) {
                 self.stop();
@@ -238,12 +238,8 @@ fn fit_frame(
     if support < 0. || w <= 0. || d <= 0. || h <= 0. {
         return None;
     }
-    let xy = mount::stock(Some(blank), pose.offset).ok()?;
-    let stock = [
-        -79.5 + xy[0] + mount::RESIDUAL[0],
-        -90.5 + xy[1] + mount::RESIDUAL[1],
-    ];
-    let bottom = -197.09 + support;
+    let [x, y, bottom] = pose.stock_position(blank, support).ok()?;
+    let stock = [x, y];
     // Hub 1.3.3 flat jaws: use the STL vertices on/above the stock datum,
     // including the step edge, in simulation float precision. Off-axis pads
     // and pads above the stock still move the jaws. Side clearances below
@@ -272,7 +268,7 @@ fn fit_frame(
         }
     };
     let target = width(axes[0]);
-    let sim = |p| export::sim(add(apply(pose.r, p), pose.t)).map(f64::from);
+    let sim = |p| pose.deck.sim(add(apply(pose.r, p), pose.t)).map(f64::from);
     let sources = viewer.components.try_borrow().ok()?;
     let masters = sel.len().checked_sub(sel.parts.len())?;
     let (mut base_lo, mut base_hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
@@ -601,8 +597,8 @@ pub(super) fn base_top(
         }
     }
     ensure(top.is_finite(), "请先指定固定底座。")?;
-    let sim_z = export::sim([0., 0., top])[2] as f64;
-    Ok(((sim_z + 197.09) * 1e6).round() / 1e6)
+    let sim_z = pose.deck.sim([0., 0., top])[2] as f64;
+    Ok(((sim_z - pose.deck.origin()[2]) * 1e6).round() / 1e6)
 }
 fn partition(
     viewer: &Viewer,
@@ -634,15 +630,18 @@ fn partition(
         for (n, face) in s.faces.iter().enumerate() {
             let role = roles.at(n)?;
             let xyz = face.map(|j| pts[j]);
-            if role == 0 {
-                base_touches |= xyz
-                    .iter()
-                    .any(|&[x, y, z]| z.abs() <= 0.001 && x * x + y * y <= 78. * 78.);
+            if role == 0 && !base_touches {
+                base_touches = if pose.deck.xm() {
+                    landing::touches(pose, xyz)
+                } else {
+                    xyz.iter()
+                        .any(|&[x, y, z]| z.abs() <= 0.001 && x * x + y * y <= 78. * 78.)
+                };
             }
             let body = bodies.get_mut(role).ok_or("部件数与钳口母件不符。")?;
             // Vertices have already received individual jaw shifts in layers::build.
             ensure(
-                export::triangle(&mut body.stl, xyz.map(export::sim)),
+                export::triangle(&mut body.stl, xyz.map(|p| pose.deck.sim(p))),
                 "原生网格中存在退化面，请检查导入精度。",
             )?;
         }
@@ -660,7 +659,11 @@ fn partition(
         b.stl[80..84].copy_from_slice(&(n as u32).to_le_bytes());
         mount::stl_count(&b.stl)?;
     }
-    export::validate_contact(&bodies[0].stl[84..], base_touches)?;
+    if pose.deck.xm() {
+        ensure(base_touches, landing::UNSEATED)?;
+    } else {
+        export::validate_contact(&bodies[0].stl[84..], base_touches)?;
+    }
     Ok(bodies)
 }
 fn thumbnail(g: usize, pose: &Pose, sel: &layers::Selection<'_>) -> ResultX<Vec<u8>> {
@@ -746,16 +749,18 @@ fn build(row: &Value, cancel: &AtomicBool) -> ResultX<(Vec<u8>, Value)> {
         support >= 0. && size.iter().all(|n| *n > 0.),
         "请核对毛坯尺寸和支承高度。",
     )?;
-    let xy = mount::stock(Some(blank), pose.offset)?;
-    let bottom = [
-        -79.5 + xy[0] + mount::RESIDUAL[0],
-        -90.5 + xy[1] + mount::RESIDUAL[1],
-        -197.09 + support,
-    ];
+    let bottom = pose.stock_position(blank, support)?;
+    if pose.deck == Deck::Disc {
+        ensure(
+            !landing::stock_blocked(&pose, &blank_geometry(blank, &pose)?),
+            landing::STOCK,
+        )?;
+    }
     let measured = contact::resolve(&viewer, g, c, &sel, &pose).ok().flatten();
     let bodies = partition(&viewer, g, c, &sel, &pose, cancel)?;
     let png = thumbnail(g, &pose, &sel)?;
     let set = xrfixture::Setup {
+        xm: pose.deck.xm(),
         plan_id,
         label,
         plugin: "wm_fixture_native",
@@ -773,6 +778,8 @@ fn build(row: &Value, cancel: &AtomicBool) -> ResultX<(Vec<u8>, Value)> {
     // in-simulator geometry separately from the source projection.
     let fitted = fit(&viewer, g, c, &mut sel, &pose);
     if !fitted.is_null() {
+        let issue = landing::issue(g, &pose, &sel);
+        ensure(issue.is_empty(), issue)?;
         ensure(
             !interference::check(g, &pose, &sel),
             "建坯后的预估爪位与校准球规干涉，请调整工装。",

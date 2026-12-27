@@ -308,22 +308,23 @@ pub(super) fn pick(viewer: &Viewer, v: &Value) -> ResultX<Value> {
     let mut depth = f32::NEG_INFINITY;
     let mut winner = "";
     let mut triangle = 0;
-    for (s, id) in
-        scene()
-            .solids
-            .iter()
-            .take(2)
-            .map(|s| (s, "table"))
-            .chain(solids.iter().enumerate().map(|(i, s)| {
-                (
-                    s,
-                    if i < count {
-                        "vise"
-                    } else {
-                        sel.parts[i - count].id.as_str()
-                    },
-                )
-            }))
+    let mut mount = None;
+    for (s, id) in pose
+        .fixed
+        .solids
+        .iter()
+        .take(2)
+        .map(|s| (s, "table"))
+        .chain(solids.iter().enumerate().map(|(i, s)| {
+            (
+                s,
+                if i < count {
+                    "vise"
+                } else {
+                    sel.parts[i - count].id.as_str()
+                },
+            )
+        }))
     {
         if hidden.contains(id) {
             continue;
@@ -355,6 +356,25 @@ pub(super) fn pick(viewer: &Viewer, v: &Value) -> ResultX<Value> {
                     depth = z;
                     winner = id;
                     triangle = index;
+                    mount = if pose.deck.xm() && s.group == 0 && id == "table" {
+                        let p = tri.map(|j| s.points[j]);
+                        let z = if pose.deck == Deck::Rails {
+                            deck::RISE
+                        } else {
+                            0.
+                        };
+                        if cross(sub(p[1], p[0]), sub(p[2], p[0]))[2] <= 0. {
+                            None
+                        } else if p.iter().all(|v| (v[2] + z).abs() < 0.001) {
+                            Some("xm-disc")
+                        } else if p.iter().all(|v| (v[2] + z - deck::RISE).abs() < 0.001) {
+                            Some("xm-rails")
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
                 }
             }
         }
@@ -381,6 +401,6 @@ pub(super) fn pick(viewer: &Viewer, v: &Value) -> ResultX<Value> {
         }
     }
     Ok(
-        json!({"hit":winner,"body":body,"normal":normal,"pointOnFace":point,"view":v["view"],"exclude":v["exclude"]}),
+        json!({"hit":winner,"mount":mount,"body":body,"normal":normal,"pointOnFace":point,"view":v["view"],"exclude":v["exclude"]}),
     )
 }

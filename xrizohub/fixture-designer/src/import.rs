@@ -33,7 +33,7 @@ pub struct Viewer {
     pub(super) components: std::cell::RefCell<HashMap<String, Import>>,
     pub(super) last_view: Value,
     adding_asset: bool,
-    pub(super) gauge_cache: std::cell::RefCell<Option<(Value, bool)>>,
+    pub(super) gauge_cache: std::cell::RefCell<Option<(Value, (bool, &'static str))>>,
     pub(super) current: Option<Import>,
     job: Option<thread::JoinHandle<ResultX<Import>>>,
     cancel: Arc<AtomicBool>,

@@ -8,9 +8,6 @@ pub(super) fn header() -> Vec<u8> {
     data[..7].copy_from_slice(b"WM100FX");
     data
 }
-pub(super) fn sim([x, y, z]: V) -> V {
-    [y - 79.5, -x - 90.5, z - 197.09]
-}
 #[cfg(not(feature = "native-preview"))]
 fn append(data: &mut Vec<u8>, solid: &Solid, transform: Option<&Pose>) -> ResultX<()> {
     append_mapped(data, solid, transform, false)
@@ -33,7 +30,7 @@ fn append_mapped(
             if local {
                 q
             } else {
-                sim(q)
+                transform.map_or(Deck::Wm, |pose| pose.deck).sim(q)
             }
         })
         .collect();
@@ -62,12 +59,18 @@ pub(super) fn triangle(data: &mut Vec<u8>, [a, b, c]: [V; 3]) -> bool {
 pub(super) fn validate_pose(group: usize, pose: &Pose, extra: &[Solid]) -> ResultX<()> {
     ensure(
         pose.lo[2].abs() <= 0.001,
-        "底面未对齐转盘，请先使用「落到台面」。",
+        if pose.deck.xm() {
+            "底面未对齐安装面，请在「移动」中落到所选基准面。"
+        } else {
+            "底面未对齐转盘，请先使用「落到台面」。"
+        },
     )?;
     ensure(
         (0..3).all(|i| pose.lo[i].abs() < 600. && pose.hi[i].abs() < 600.),
         "模型尺寸或偏移过大",
     )?;
+    let issue = landing::issue(group, pose, extra);
+    ensure(issue.is_empty(), issue)?;
     ensure(
         !interference::check(group, pose, extra),
         "夹具与固定球规相交，请调整位置后重试。",
@@ -219,9 +222,8 @@ impl Viewer {
             Ok(())
         };
         let mut n = 0;
-        for s in scene()
-            .solids
-            .iter()
+        for s in pose
+            .solids()
             .chain(parts.iter())
             .filter(|s| s.group == 0 || s.group == 1 || s.group == g)
         {
@@ -266,6 +268,18 @@ impl Viewer {
         } else {
             record
         };
+        let record = if pose.deck.xm() {
+            let mut record = record;
+            record["frame"] = json!(if pose.deck == Deck::Rails {
+                "XM-100 rail tops"
+            } else {
+                "XM-100 disc"
+            });
+            record["simulationOriginMm"] = json!(pose.deck.origin());
+            record
+        } else {
+            record
+        };
         put("assembly.json", &serde_json::to_vec_pretty(&record)?)?;
         macro_rules! source {
             ($name:literal) => {
@@ -275,8 +289,10 @@ impl Viewer {
                 )?
             };
         }
-        source!("C_Table");
-        source!("Gauge");
+        if !pose.deck.xm() {
+            source!("C_Table");
+            source!("Gauge");
+        }
         if (5..=11).contains(&g) {
             source!("vise");
             let step = fixture_step(g, &v["config"], &pose)?;

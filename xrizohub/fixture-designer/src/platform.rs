@@ -81,7 +81,7 @@ fn image_directory(image: &Path) -> ResultX<PathBuf> {
                 .file_name()
                 .is_some_and(|n| n.eq_ignore_ascii_case("XrizoHub.exe")),
         if cfg!(feature = "native-preview") {
-            "此窗口仅支持预览。请在Hub 1.3.3 正式版（水冷机型） 中启用。"
+            "此窗口仅支持预览。请在支持当前机型的 Hub 正式版中启用。"
         } else {
             "此窗口仅支持预览。请在 XrizoHub 1.3.1 水冷版中启用。"
         },

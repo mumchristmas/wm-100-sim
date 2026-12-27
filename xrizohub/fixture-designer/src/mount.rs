@@ -52,25 +52,36 @@ pub const RESIDUAL: [f64; 2] = [
     WCS[1] - (-108.081160) + (-90.4035) + 90.5,
 ];
 pub fn fixture_delta(dx: f32, dy: f32) -> [f64; 2] {
+    delta_in(dx, dy, RESIDUAL)
+}
+pub fn delta_in(dx: f32, dy: f32, r: [f64; 2]) -> [f64; 2] {
     // Local table motion maps to (+dy, -dx) in the simulation frame.
-    [dy as f64 - RESIDUAL[0], -(dx as f64) - RESIDUAL[1]].map(|mm| (mm * 1000.).round() / 1000.)
+    [dy as f64 - r[0], -(dx as f64) - r[1]].map(|mm| (mm * 1000.).round() / 1000.)
 }
 fn bounds(mm: [f64; 2]) -> ResultX<()> {
+    bounds_in(mm, RESIDUAL, false)
+}
+fn bounds_in(mm: [f64; 2], r: [f64; 2], xm: bool) -> ResultX<()> {
     let [x, y] = mm;
+    let radius = if xm { 75.5 } else { 78. };
+    let min_y = if xm { -194. } else { -191. };
     ensure(
-        (x + RESIDUAL[0]).hypot(y + RESIDUAL[1]) <= 78.
+        (x + r[0]).hypot(y + r[1]) <= radius
             && (-147.0..=9.).contains(&(WCS[0] + x))
-            && (-191.0..=9.).contains(&(WCS[1] + y)),
+            && (min_y..=9.).contains(&(WCS[1] + y)),
         "毛坯中心超出台面或仿真坐标范围。",
     )
 }
 pub fn stock(v: Option<&Value>, offset: [f32; 3]) -> ResultX<[f64; 2]> {
+    stock_in(v, offset, RESIDUAL, false)
+}
+pub fn stock_in(v: Option<&Value>, offset: [f32; 3], r: [f64; 2], xm: bool) -> ResultX<[f64; 2]> {
     let Some(s) = v else {
         return Ok([0.; 2]);
     }; // 1.7 input
     let xy = match s["mode"].as_str() {
         Some("center") => [0.; 2],
-        Some("fixture") => fixture_delta(offset[0], offset[1]),
+        Some("fixture") => delta_in(offset[0], offset[1], r),
         Some("manual") => {
             let mm = |k: &str| {
                 s[k].as_f64()
@@ -85,7 +96,7 @@ pub fn stock(v: Option<&Value>, offset: [f32; 3]) -> ResultX<[f64; 2]> {
         }
         _ => return Err("请选择毛坯位置".into()),
     };
-    bounds(xy)?;
+    bounds_in(xy, r, xm)?;
     Ok(xy)
 }
 pub fn bundle(base: &[u8], gauge: &[u8], height: f32, xy: [f64; 2]) -> ResultX<String> {

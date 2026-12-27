@@ -1,12 +1,13 @@
 # WM-100 仿真套件
 
-本项目为 xHorse WM-100 提供机床模型、装配基准和运动学数据，供开源与闭源 CAD/CAM 平台复用。Fusion 机床仿真套件与 XrizoHub 夹具定位插件独立发布。
+本项目提供 xHorse WM-100 的机床几何、装配基准和运动学数据，供开源与闭源 CAD/CAM 平台复用。Fusion 机床仿真套件适用于 WM-100。独立发布的 XrizoHub 夹具设计器支持 WM-100 和 XM-100 共用工装方案。
 
 | 用途 | 文件与说明 |
 | --- | --- |
 | 通用建模与仿真 | [STEP 与装配映射](cad/) · [运动学数据](data/) · [坐标约定](docs/coordinates.md) |
 | Autodesk Fusion · 毫米制三轴与 A/C 分度（3+2） | [V6.2.2-1221 套件 ZIP](https://github.com/mumchristmas/wm-100-sim/releases/download/V6.2.2-1221/WM-100-V6.2.2-1221.zip) · [开发版 CPS V06.3.1-1223](fusion/post/XM100-V06-AC-INDEX.cps) · [安装与对位](docs/install.md) |
-| XrizoHub 1.3.3 · 水冷版 | [原生夹具 1.13.0](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-native-v1.13.0) · [安装与夹具库同步](xrizohub/fixture-designer/NATIVE-PREVIEW.md) |
+| XrizoHub 1.3.4 · WM-100 / XM-100 | [夹具设计器 1.14.0](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-native-v1.14.0) · [跨机型换转盘](xrizohub/fixture-designer/NATIVE-PREVIEW.md#一副工装换用不同转盘) |
+| XrizoHub 1.3.3 · WM-100 | [夹具设计器 1.14.0](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-native-v1.14.0) · [旧版 1.13.0](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-native-v1.13.0) |
 | XrizoHub 1.3.1 · 水冷版 | [夹具定位 1.12.1](https://github.com/mumchristmas/wm-100-sim/releases/tag/fixture-v1.12.1) · [安装与恢复](xrizohub/fixture-designer/README.md#构建产物与安装) |
 
 > [!WARNING]
@@ -30,22 +31,30 @@
 
 ## XrizoHub 夹具插件
 
-两个插件均为 Windows x64 离线技术演示，共用 Rust 和 QML 源码。按水冷版 Hub 版本选择安装包。STEP 导入依赖 Hub 的转换组件。
+两个插件均用于 Windows x64 离线仿真，共用 Rust 和 QML 源码。STEP 导入依赖 Hub 的转换组件。
 
-### Hub 1.3.3 · 原生夹具
+> [!WARNING]
+> 使用前断开机床网络和 USB。XM-100 尚未验证动态碰撞。仿真未报警不能证明刀路安全或工件已夹紧，请勿据此加工。
 
-[下载 1.13.0 XREXT](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-native-v1.13.0/wm_fixture_native-win32-x64-1.13.0.xrext) · [使用说明与参数映射](xrizohub/fixture-designer/NATIVE-PREVIEW.md) · [碰撞验证](docs/validation.md#原生夹具离线碰撞验证)
+### 夹具设计器 1.14.0 · Hub 1.3.4 / 1.3.3
 
-保存可用方案后，插件会将其同步到本机 Hub 夹具库。改名和删除也会同步。可点选毛坯底面、预估平口双爪开度，或单独导出配置 ZIP。切换夹具无需重启 Hub，但需重新加载仿真程序并建坯。毛坯偏移不会带动仿真 G54 的 X、Y 坐标。
+[下载 1.14.0 XREXT](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-native-v1.14.0/wm_fixture_native-win32-x64-1.14.0.xrext) · [安装与使用](xrizohub/fixture-designer/NATIVE-PREVIEW.md) · [双机型验证](docs/validation.md#双机型工装验证) · [源码构建](xrizohub/fixture-designer/NATIVE-PREVIEW.md#本地构建与验证)
 
-### Hub 1.3.1 · 夹具定位
+在「AI 插件管理 → 导入插件」中选择 XREXT。从 1.13.0 升级后请保存工作并重启 Hub。日常切换夹具无需重启。
+
+导入 STEP 或 STL 后，可组合夹具、点选毛坯底面并预估平口双爪开度。保存、改名和删除方案会同步到本机 Hub 夹具库，导出配置 ZIP 不会修改夹具库。
+
+**跨机型复用时，先换转盘再保存。** Hub 1.3.4 支持水冷 WM-100 和风冷 XM-100，1.3.3 仅支持 WM-100。直接在 XM 上载入 WM 夹具包可能导致安装高度错误。
+
+1. 打开已有方案，在「夹具设计/导入器 → 装配层 → C 转盘与球规」选择目标机型。元件、卡爪分组和毛坯设置随方案保留。
+2. XM 默认使用硬轨面。支脚落在圆盘上的工装可选「圆盘面」，工装和毛坯一起降低 15 mm。检查支承和干涉后保存。要同时保留两种装法，请用「另存」。
+3. 在「机床仿真 → 更换夹具」核对机型和短编号，切换后重新建坯。毛坯 XY 偏移不会带动仿真 G54 的 X、Y 坐标。
+
+### 夹具定位 1.12.1 · Hub 1.3.1
 
 [下载 1.12.1 XREXT](https://github.com/mumchristmas/wm-100-sim/releases/download/fixture-v1.12.1/wm_fixture_designer-win32-x64-1.12.1.xrext) · [安装与恢复](xrizohub/fixture-designer/README.md#构建产物与安装)
 
 此版本通过备份和替换本机仿真资源载入方案。切换或恢复后需重启 Hub，升级或卸载前请先恢复原厂文件。
-
-> [!WARNING]
-> 使用前断开机床网络和 USB。仿真未报警不能证明刀路安全或工件已夹紧，请勿据此进行实际加工。
 
 ## Autodesk Fusion 适配
 

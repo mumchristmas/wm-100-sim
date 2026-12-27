@@ -46,18 +46,40 @@ pub fn pinned_resource(path: &Path, expected: &str) -> ResultX<Vec<u8>> {
     let buf = resource_bytes(path)?;
     ensure(
         sha(&buf) == expected,
-        &format!("组件 {name} 与已验证的水冷版 Hub 不符，已暂停同步。"),
+        &format!("组件 {name} 与已验证的 Hub 不符，已暂停同步。"),
     )?;
     Ok(buf)
 }
 
-// Cache only the display profile. Every publication revalidates all 45 files.
+// Cache only the display profile. Every publication revalidates the inventory.
 // Select ONE inventory from the executable. Never accept a mix of SDK and GA.
 #[cfg(feature = "native-preview")]
-static RELEASE_133: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PROFILE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+#[cfg(feature = "native-preview")]
+const WM_ONLY_134: u8 = 3; // Release build with an incomplete AirCooling resource set
+#[cfg(feature = "native-preview")]
+const WM_ONLY_133: u8 = 1;
+#[cfg(feature = "native-preview")]
+const WM_XM_134: u8 = 2;
+#[cfg(feature = "native-preview")]
+pub fn air_missing() -> bool {
+    PROFILE.load(std::sync::atomic::Ordering::Acquire) == WM_ONLY_134
+}
 #[cfg(feature = "native-preview")]
 pub fn release_133() -> bool {
-    RELEASE_133.load(std::sync::atomic::Ordering::Acquire)
+    PROFILE.load(std::sync::atomic::Ordering::Acquire) != 0
+}
+#[cfg(feature = "native-preview")]
+pub fn air_ready() -> bool {
+    PROFILE.load(std::sync::atomic::Ordering::Acquire) == WM_XM_134
+}
+#[cfg(feature = "native-preview")]
+pub fn air_resource(name: &str) -> ResultX<Vec<u8>> {
+    let path = resource_directory()?.join("resource/MachineModel/AirCooling");
+    let expected = pins()["native_134"]["air"][name]
+        .as_str()
+        .ok_or("缺少 XM-100 资源清单")?;
+    pinned_resource(&path.join(name), expected)
 }
 #[cfg(feature = "native-preview")]
 pub fn check_native() -> ResultX<()> {
@@ -67,11 +89,13 @@ pub fn check_native() -> ResultX<()> {
     let release = &pins()["native_release"]["binaries"];
     let exe = "XrizoHub.exe";
     let fingerprint = sha(&resource_bytes(&hub.join(exe))?);
-    let is_release = release[exe].as_str() == Some(fingerprint.as_str());
-    let binaries = if is_release {
-        release
+    let current = &pins()["native_134"];
+    let (binaries, mut profile) = if current["binaries"][exe].as_str() == Some(&fingerprint) {
+        (&current["binaries"], WM_XM_134)
+    } else if release[exe].as_str() == Some(&fingerprint) {
+        (release, WM_ONLY_133)
     } else {
-        &dev["binaries"]
+        (&dev["binaries"], 0)
     };
     for (root, set) in [
         (&hub, binaries),
@@ -90,7 +114,16 @@ pub fn check_native() -> ResultX<()> {
             }
         }
     }
-    RELEASE_133.store(is_release, std::sync::atomic::Ordering::Release);
+    // An unavailable XM asset must not disable WM designs. Never use the WM
+    // table as a substitute when an existing XM plan is reopened.
+    if profile == WM_XM_134
+        && !current["air"].as_object().is_some_and(|files| {
+            files.len() == 5 && files.keys().all(|name| air_resource(name).is_ok())
+        })
+    {
+        profile = WM_ONLY_134;
+    }
+    PROFILE.store(profile, std::sync::atomic::Ordering::Release);
     Ok(())
 }
 pub fn ensure(ok: bool, reason: &str) -> ResultX<()> {

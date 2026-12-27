@@ -18,6 +18,11 @@ Item {
     property bool exploded:false
     readonly property bool designing:controller.tab===2
     readonly property var kit:controller.card(kind)
+    readonly property bool xm:!!pose && !!pose.mount
+    readonly property string mountName:!xm?"C 转盘":pose.mount==="xm-rails"?"硬轨面":"圆盘面"
+    readonly property string planeName:xm?mountName:"台面"
+    readonly property string mountIssue:xm && frame && frame.mountIssue || ""
+    readonly property real deckRadius:xm?75.5:78
     readonly property bool bare:!pieces.length && (kind==="table" || kind==="vise")
     readonly property bool hasStock:!bare && !!pose.blank && pose.blank.included!==false
     readonly property bool notSolid:!!frame && frame.closed===false
@@ -134,12 +139,12 @@ Item {
             offset=Math.round(n*1000)/1000
             n=Math.round((frame.baseTop+offset)*1000000)/1000000
         }
-        if(!Number.isFinite(n)||n<0||n>150){notify("毛坯底面应在台面上方 0 至 150 mm。");return}
+        if(!Number.isFinite(n)||n<0||n>150){notify("毛坯底面应在"+planeName+"上方 0 至 150 mm。");return}
         change({seat:null,blank:Object.assign({},blank,{support:n,stockRefBottomZ:offset})},false)
         manualSeat=false;seatProblem="";schedule(false)
     }
     onSettingJawsChanged:if(started)Qt.callLater(resetTools)
-    readonly property string title:selectedPiece?displayLabel(selectedPiece):pieces.length && picked==="table"?"组合夹具 · "+pieces.length+" 件":kit?kit.title:kind==="thin"?"小方钳口 · 30 mm":kind==="h35"?"H35 示例":"夹具"
+    readonly property string title:xm && bare?"XM-100 · "+mountName:selectedPiece?displayLabel(selectedPiece):pieces.length && picked==="table"?"组合夹具 · "+pieces.length+" 件":kit?kit.title:kind==="thin"?"小方钳口 · 30 mm":kind==="h35"?"H35 示例":"夹具"
     property var importQueue:[]
     property string picked:"table"
     property bool details:false
@@ -216,7 +221,7 @@ Item {
     function supports(id){
         let excluded=[id]
         for(let a of pieces)if(excluded.indexOf(a.on)>=0)excluded.push(a.id)
-        let list=[{id:"table",title:"C 转盘"}]
+        let list=[{id:"table",title:mountName}]
         if(factoryVise)list.push({id:"vise",title:"官方虎钳"})
         for(let i=0;i<pieces.length;++i)if(excluded.indexOf(pieces[i].id)<0)
             list.push({id:pieces[i].id,title:(i+1)+" · "+displayLabel(pieces[i])})
@@ -240,7 +245,7 @@ Item {
         }else editStock({included:false},false)
     }
     function clearAll(){
-        snapshot();resetPreview();kind="table";pose=initial();selectPart("table")
+        snapshot();resetPreview();kind="table";pose=initial(pose.mount);selectPart("table")
         mode=0;faces=[];issue="";exploded=false;camera(0)
     }
     function loadPath(url){loadPaths([url])}
@@ -331,7 +336,7 @@ Item {
     readonly property real ry: frame ? frame.residual[1] : 0
     readonly property real wx: (frame ? frame.wcs[0] : 0)+ox
     readonly property real wy: (frame ? frame.wcs[1] : 0)+oy
-    readonly property bool over: Math.pow(rx+ox,2)+Math.pow(ry+oy,2)>78*78 || wx < -147 || wx > 9 || wy < -191 || wy > 9
+    readonly property bool over: Math.pow(rx+ox,2)+Math.pow(ry+oy,2)>deckRadius*deckRadius || wx < -147 || wx > 9 || wy < (xm?-194:-191) || wy > 9
     readonly property string stockSize: (blank.round?"圆坯   Ø"+blank.w:"方坯   "+blank.w+" × "+blank.d)+" × "+blank.h+" mm"
     readonly property var fit: nativeMode && hasStock && !settingJaws && !selectingSeat && !over && !invalid && frame && frame.fit || null
     function fitMm(v){return (Math.round((Math.abs(v)+1e-9)*100)/100).toFixed(2)+" mm"}
@@ -393,7 +398,7 @@ Item {
     }
     function moveStock(x,y,drag) {
         if(!drag && (Math.abs(x)>80 || Math.abs(y)>80)) {notify("毛坯中心超出台面，请减小偏移。");return}
-        if(drag && stock3d && (Math.pow(x+rx,2)+Math.pow(y+ry,2)>78*78 || frame.wcs[0]+x>9 || frame.wcs[1]+y>9)) return
+        if(drag && stock3d && (Math.pow(x+rx,2)+Math.pow(y+ry,2)>deckRadius*deckRadius || frame.wcs[0]+x>9 || frame.wcs[0]+x< -147 || frame.wcs[1]+y>9 || frame.wcs[1]+y<(xm?-194:-191))) return
         editStock({mode:"manual",x:Math.max(-80, Math.min(80,x)),y:Math.max(-80,Math.min(80,y))},drag)
         if(over && stock3d)viewStock(false)
     }
@@ -495,8 +500,15 @@ Item {
     }
     property bool started: false
 
-    function initial() {
-        return { normal:"+Z", rotation:0, datum:kind==="step"?null:[0,0,-21], dx:0, dy:0, dz:0, gauge:true }
+    function initial(mount) {
+        const p={ normal:"+Z", rotation:0, datum:kind==="step"?null:[0,0,-21], dx:0, dy:0, dz:0, gauge:true }
+        if(mount)p.mount=mount
+        return p
+    }
+    function chooseMount(value) {
+        if((!controller.xmReady && value) || value===(pose.mount || "") || selectingSeat || settingJaws || loadingFile)return
+        // Change only the support frame. Omitting the key restores an exact WM configuration.
+        change({mount:value || undefined},false)
     }
     function notify(t) { note=t; statusTimer.restart() }
     function signText(n) { return (n>0 ? "+" : "") + String(Math.round(n*1000)/1000) }
@@ -507,7 +519,7 @@ Item {
         data.seq=++seq
         host.invokeCommand("placement."+name,JSON.stringify(data))
     }
-    function selectKit(key,cfg) {
+    function selectKit(key,cfg,mount) {
         openJawsFor=""
         if(selectingSeat)endSeat(false)
         seatProblem="";manualSeat=false;resetTools()
@@ -517,7 +529,7 @@ Item {
         history=[];future=[];lastSaved="";kind=key
         const result=cfg?Placement.prepare(JSON.parse(JSON.stringify(cfg))):null
         if(result && !result.value){issue=result.error;return}
-        pose=result?result.value:initial()
+        pose=result?result.value:initial(mount)
         selectPart(pieces.length?pieces[pieces.length-1].id:factoryVise?"vise":"table")
         if(!pose.blank && !bare)pose=Object.assign({},pose,{blank:neutral})
         if(cfg && controller.editing)lastSaved=JSON.stringify(pose)
@@ -528,7 +540,7 @@ Item {
     function swap(key){
         if(loadingFile)return
         if(kind===key){selectPart(factoryVise?"vise":"table");return}
-        if(!kit){controller.editing=null;selectKit(key);return}
+        if(!kit){controller.editing=null;selectKit(key,null,pose.mount);return}
         snapshot()
         const b=blank
         resetPreview()
@@ -773,7 +785,7 @@ Item {
         }
         RowLayout{
             Layout.fillWidth:true;visible:bench.manualSeat && bench.hasStock
-            Caption{Layout.fillWidth:true;wrapMode:Text.Wrap;text:bench.hasBaseTop || bench.relativeSeat?"底面相对底座顶面":"底面距台面";color:bench.ink}
+            Caption{Layout.fillWidth:true;wrapMode:Text.Wrap;text:bench.hasBaseTop || bench.relativeSeat?"底面相对底座顶面":"底面距"+bench.planeName;color:bench.ink}
             NumberBox{
                 objectName:strip.prefix==="stock"?"mountHeight":"designHeight"
                 value:bench.seatValue;implicitWidth:83
@@ -912,8 +924,8 @@ Item {
                 Layout.alignment:Qt.AlignTop
                 color:"#f1f5f8"
                 radius:14
-                border.color:bench.hit?"#d75232":"#e1e9ed"
-                border.width:bench.hit?2:1
+                border.color:bench.hit || bench.mountIssue?"#d75232":"#e1e9ed"
+                border.width:bench.hit || bench.mountIssue?2:1
                 RowLayout{
                     id:bar
                     anchors{top:parent.top;left:parent.left;right:parent.right;margins:13}
@@ -1283,7 +1295,7 @@ Item {
                         Caption{x:Math.round(parent.width*.52);y:11;text:"顶面 Z "+bench.mm(seatHelp.planeHeight+bench.blank.h);color:bench.muted;font.pixelSize:12}
                         Caption{x:Math.round(parent.width*.52);y:Math.round(parent.level/2)+4;text:"料高 "+bench.mm(bench.blank.h)+" mm";color:"#1660a1";font.weight:Font.DemiBold}
                         Caption{x:Math.round(parent.width*.52);y:parent.level-8;text:"基准 Z "+bench.mm(seatHelp.planeHeight);font.weight:Font.DemiBold;color:bench.teal}
-                        Caption{x:Math.round(parent.width*.52);y:154;text:"C 转盘  Z 0";font.pixelSize:12}
+                        Caption{x:Math.round(parent.width*.52);y:154;text:bench.mountName+"  Z 0";font.pixelSize:12}
                     }
                     RowLayout{
                         visible:bench.selectingContact;Layout.fillWidth:true
@@ -1406,7 +1418,7 @@ Item {
                                 {title:bench.hasStock?bench.stockSize:"毛坯",on:false,show:false},
                                 {title:bench.jaws?bench.kit.title:"",on:bench.jaws,show:bench.jaws},
                                 {title:bench.factoryVise?"官方虎钳底座":"添加官方虎钳底座",on:bench.factoryVise,show:!!bench.kit},
-                                {title:"C 转盘  +  校准球规",on:true,show:true}]
+                                {title:"C 转盘  +  校准球规",on:true,show:!bench.controller.xmReady && !bench.xm}]
                             delegate:Rectangle{
                                 id:layer
                                 required property var modelData
@@ -1432,6 +1444,14 @@ Item {
                                     onClicked:bench.swap(layer.index===1 || !layer.modelData.on?"vise":"table")
                                 }
                             }
+                        }
+                        MountChoice{
+                            visible:bench.controller.xmReady || bench.xm;prefix:"mount";mount:bench.pose.mount || ""
+                            Layout.fillWidth:true
+                            highlighted:gizmo.action==="stack" && gizmo.target==="table"
+                            enabled:!bench.loadingFile
+                            onTablePicked:bench.selectPart("table")
+                            onChosen:function(value){bench.chooseMount(value)}
                         }
                         ColumnLayout{
                             visible:!!bench.selectedPiece
@@ -1540,7 +1560,7 @@ Item {
                         }
                         Caption{
                             Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:12
-                            text:bench.selectedInfo?"元件底面 "+bench.selectedInfo.bottom.toFixed(1)+" mm     ·     顶面 "+bench.selectedInfo.top.toFixed(1)+" mm":bench.kind==="table"?"可拖入多个 STEP 文件，或添加官方虎钳底座。":bench.kind==="vise"?"选中官方虎钳底座后可配置钳口。":!bench.nativeMode && bench.jaws && bench.frame && !bench.invalid?"单侧行程  "+bench.frame.travel.toFixed(2)+" mm":"可在装配定位里调整基准和毛坯。"
+                            text:bench.selectedInfo?"元件底面 "+bench.selectedInfo.bottom.toFixed(1)+" mm     ·     顶面 "+bench.selectedInfo.top.toFixed(1)+" mm":bench.kind==="table"?(bench.xm?(bench.bare?"点选圆盘面或硬轨面可换基准，再拖入 STEP。":"以"+bench.mountName+"为安装基准。"):"可拖入多个 STEP 文件，或添加官方虎钳底座。"):bench.kind==="vise"?"选中官方虎钳底座后可配置钳口。":!bench.nativeMode && bench.jaws && bench.frame && !bench.invalid?"单侧行程  "+bench.frame.travel.toFixed(2)+" mm":"可在装配定位里调整基准和毛坯。"
                         }
                         Item{Layout.fillHeight:true;implicitHeight:1}
                         Pill{
@@ -1549,6 +1569,13 @@ Item {
                         }
                     }
 
+                    MountChoice{
+                        visible:(bench.controller.xmReady || bench.xm) && !bench.designing && !bench.placing
+                        prefix:"position";mount:bench.pose.mount || ""
+                        Layout.fillWidth:true
+                        enabled:!bench.loadingFile
+                        onChosen:function(value){bench.chooseMount(value)}
+                    }
                     RowLayout {
                         visible:!bench.designing && !bench.placing
                         Layout.fillWidth:true
@@ -1796,7 +1823,7 @@ Item {
                         RowLayout{
                             Layout.fillWidth:true
                             Pill{objectName:"center";text:"水平归中";Layout.fillWidth:true;onClicked:bench.change({dx:0,dy:0})}
-                            Pill{objectName:"ground";text:"落到台面";Layout.fillWidth:true;onClicked:bench.moveAxis(2,bench.pose.dz-bench.clearance,false)}
+                            Pill{objectName:"ground";text:bench.xm?"落到"+bench.mountName:"落到台面";Layout.fillWidth:true;onClicked:bench.moveAxis(2,bench.pose.dz-bench.clearance,false)}
                         }
                     }
                     ColumnLayout {
@@ -1914,8 +1941,8 @@ Item {
                         visible:!bench.designing && !bench.placing
                         Layout.fillWidth:true
                         Caption{
-                            text:Math.abs(bench.clearance)<.001?"底面与台面等高":
-                                (bench.clearance<0?"低于台面 ":"高出台面 ")+Math.abs(bench.clearance).toFixed(2)+" mm"
+                            text:Math.abs(bench.clearance)<.001?"底面与"+bench.planeName+"等高":
+                                (bench.clearance<0?"低于":"高出")+bench.planeName+" "+Math.abs(bench.clearance).toFixed(2)+" mm"
                             color:Math.abs(bench.clearance)<.001?bench.teal:"#9c4818"
                             font.weight:Font.DemiBold
                             wrapMode:Text.Wrap
@@ -1932,7 +1959,7 @@ Item {
             id:feedback
             Layout.fillWidth:true
             implicitHeight:Math.max(42,feedbackText.implicitHeight+20)
-            readonly property bool warning:bench.contactFault || bench.seatFault || bench.over || bench.notSolid || bench.controller.phase==="error" || bench.hit || bench.issue!=="" || bench.clearance<-.001 ||
+            readonly property bool warning:!!bench.mountIssue || bench.contactFault || bench.seatFault || bench.over || bench.notSolid || bench.controller.phase==="error" || bench.hit || bench.issue!=="" || bench.clearance<-.001 ||
                 (!bench.designing && !bench.placing && bench.fitWarning(bench.fit))
             color:warning?"#fff1e9":"#f4f8f9";radius:9
             RowLayout {
@@ -1947,7 +1974,9 @@ Item {
                     color:feedback.warning?"#9e3d12":bench.muted
                     text:bench.issue || (bench.selectingSeat?"选面时暂时隐藏毛坯，按 Esc 取消。":bench.contactFault?"侧面校验已失效，可重选或直接保存。":bench.seatFault?bench.seatProblem:bench.over?"毛坯中心越界，请调整位置或选择原厂居中。":bench.notSolid?"模型有开放边，仅供预览。请导入封闭实体。":
                         bench.hit?"夹具与固定球规相交，请移动或旋转夹具。":
-                        Math.abs(bench.clearance)>.001?"底面未贴合转盘。请在「移动」中选择「落到台面」。":
+                        bench.mountIssue?bench.mountIssue:
+                        bench.xm && bench.bare?"绿色为安装面。点击另一平面可切换。":
+                        Math.abs(bench.clearance)>.001?"底面未贴合，请在「移动」中选择「落到"+bench.planeName+"」。":
                         bench.nativeMode && bench.settingJaws?"按初始装配分组，拖动可旋转视图。":
                         bench.designing?(bench.nativeMode?(bench.exploded?"分解只改变视图。":"保存后可在「夹具方案」查看同步结果。"):"分解只改变视图。保存方案后可在「夹具方案」里切换。"):
                         bench.nativeMode && bench.placing && bench.stock3d?"拖动蓝色毛坯调整位置，拖动空白处旋转视图。":
@@ -1955,7 +1984,7 @@ Item {
                         bench.placing?(bench.blank.mode==="fixture"?"已对齐夹具基准。按住 Alt 拖动可临时关闭吸附。":"白菱形为夹具基准，十字线交点为原厂中心。"):"校准球规固定在 C 转盘上。")
                 }
                 Pill{
-                    visible:!bench.settingJaws && !bench.selectingSeat && (bench.hit || bench.clearance<-.001)
+                    visible:!bench.settingJaws && !bench.selectingSeat && (bench.hit || !!bench.mountIssue || bench.clearance<-.001)
                     text:"撤销";enabled:bench.history.length>0;onClicked:bench.undo();implicitHeight:29;size:13
                 }
                 Caption{

@@ -22,6 +22,10 @@ function prepare(raw) {
         if (normals().indexOf(raw.normal) < 0) throw new Error("请选择 STEP 朝上轴")
         if (typeof raw.gauge !== "boolean") throw new Error("请确认球规选项")
         var values = defaults()
+        if (raw.mount !== undefined) {
+            if (raw.mount !== "xm-disc" && raw.mount !== "xm-rails") throw new Error("请核对机型和安装面")
+            values.mount = raw.mount
+        }
         values.normal = raw.normal
         values.rotation = decimal(raw.rotation, "绕 Z 角度", 36000)
         if (raw.datum !== null) {

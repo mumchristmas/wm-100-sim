@@ -1,6 +1,6 @@
 [package]
 name = "wm_fixture_designer"
-version = "1.13.0"
+version = "1.14.0"
 edition = "2021"
 autobins = false
 

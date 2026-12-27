@@ -45,7 +45,7 @@ def exercise(ui, tmp, installer):
     dest = tmp / "panel"
     with ZipFile(installer) as archive:
         version = ET.fromstring(archive.read("manifest.xml")).findtext("version")
-        for name in ("main.qml", "Handles.qml", "Position.qml", "Placement.js", "JawControl.qml"):
+        for name in ("main.qml", "Handles.qml", "Position.qml", "Placement.js", "JawControl.qml", "MountChoice.qml"):
             archive.extract("assets/" + name, dest)
     adapter = Adapter(ui)
     view = QQuickView()
@@ -103,13 +103,17 @@ def exercise(ui, tmp, installer):
         view.resize(w, h)
         QTest.qWait(140)
         assert q("demoNote.visible && demoNote.x >= 0 && demoNote.x+demoNote.width <= root.width")
+        assert not q("badgeText.visible")
+        assert q("pluginTitle.text") == "夹具设计器"
 
     try:
         view.resize(1110, 890)
         view.show()
         wait("root.nativeReady && root.named.length===3 && root.cards.length===8")
         assert q("root.canUse && !root.backed && !root.mounted && !root.restartRequired")
-        assert q("root.now") == f"原生夹具 · v{version}"
+        assert q("pluginTitle.text") == "夹具设计器"
+        assert not q("badgeText.visible") and "技术演示" not in q("root.demoWarning")
+        assert q("root.now") == f"v{version}"
         assert q("root.collisionStatus") == "仅供离线仿真"
         demo = str(q("root.named.findIndex(p=>!!p.demo)"))
         dynamic = str(q('root.named.findIndex(p=>p.label==="双爪工装")'))
@@ -345,6 +349,144 @@ def exercise(ui, tmp, installer):
         assert not set(adapter.calls).intersection({"fixture.h35", "fixture.factory", "fixture.restart",
                                                     "placement.switch", "placement.apply"})
         assert "placement.native" in adapter.calls and "placement.nativePoll" in adapter.calls
+        if q("root.xmReady"):
+            def capture(tag):
+                # Opt-in evidence from the isolated QML renderer only.
+                folder = os.environ.get("WM_TEST_EVIDENCE")
+                if folder:
+                    assert view.grabWindow().save(str(Path(folder) / ("xm134-" + tag + ".png")))
+
+            size(1170, 895)
+            click("plansTab")
+            wait("root.tab===0 && !root.blocked")
+            click("newPlan")
+            wait("naming.opened")
+            from native_xm import plate_config
+            rails = plate_config(ui, tmp)
+            bridge = plate_config(ui, tmp, True)
+            q('nameEdit.text="通用工装"')
+            size(420, 720)
+            capture("new")
+            size(1170, 895)
+            click("saveNew")
+            wait("!work.xm && work.bare && !root.blocked && work.saved && !!work.frame && !work.inFlight && !work.dirtyFrame")
+            assert center("mountWm").x() < center("mountXm").x()
+            click("mountXm")
+            wait()
+            assert q('work.pose.mount==="xm-rails" && work.frame.ball[2]<1 && !work.factoryVise')
+            assert center("mountRails").x() < center("mountDisc").x()
+            for w, h in ((320, 480), (400, 720), (760, 530), (1170, 895)):
+                size(w, h)
+                wait()
+                for name in ("mountWm", "mountXm", "mountRails", "mountDisc"):
+                    assert q("""(function fits(o){
+                        if(o.objectName==='%s' && o.visible){
+                            const x=o.mapToItem(null,0,0).x
+                            return o.width>=68 && x>=0 && x+o.width<=root.width+1
+                        }
+                        return Array.from(o.children).some(c=>fits(c))
+                    })(root)""" % name), name
+            click("mountDisc")
+            wait()
+            assert q('work.pose.mount==="xm-disc" && work.frame.ball[2]>15 && !work.factoryVise')
+            capture("empty")
+            click("mountRails")
+            wait()
+            assert q('work.pose.mount==="xm-rails" && work.frame.ball[2]<1 && !work.saved')
+            q("work.undo()")
+            wait()
+            assert q("work.pose.mount==='xm-disc'")
+            q("work.redo()")
+            wait()
+            assert q("work.pose.mount==='xm-rails'")
+            q("work.camera(1)")
+            wait()
+            surface = panel.findChild(QObject, "surface")
+
+            def face(x):
+                left = surface.mapToScene(QPoint(0, 0))
+                px, py = (q(f"work.frame.origin[{j}]+({x})*work.frame.axes[0][{j}]+10*work.frame.axes[1][{j}]") for j in range(2))
+                QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, QPoint(round(left.x()+px), round(left.y()+py)))
+                wait()
+            face(-51)
+            assert q("work.pose.mount==='xm-disc'")
+            face(24)
+            assert q("work.pose.mount==='xm-rails'")
+            q("work.camera(0)")
+            wait()
+            q("work.change(" + json.dumps(bridge) + ",false)")
+            wait()
+            assert q("work.pieces.length===1 && !work.mountIssue && Math.abs(work.fit.opening-32)<0.001")
+            capture("bridge")
+            q("work.change(" + json.dumps(rails) + ",false)")
+            wait()
+            assert q("work.pieces.length===1 && !work.mountIssue && work.hasStock && work.xm")
+            capture("rails")
+            q("work.camera(1)")
+            wait()
+            face(-51)
+            assert q("work.pose.mount==='xm-disc' && work.mountIssue.includes('硬轨')")
+            q("work.undo();work.camera(0)")
+            wait()
+            assert q("work.pose.mount==='xm-rails' && !work.mountIssue")
+            rail_pose = q("JSON.stringify(work.pose)")
+            click("mountWm")
+            wait()
+            assert q("!work.xm && Math.abs(work.fit.opening-32)<0.001 && work.pieces.length===1")
+            assert json.loads(q("JSON.stringify(work.pose)")) == {k:v for k,v in json.loads(rail_pose).items() if k!="mount"}
+            click("mountXm")
+            wait()
+            assert q("JSON.stringify(work.pose)") == rail_pose
+            click("mountDisc")
+            wait()
+            assert q("work.mountIssue.includes('硬轨') && work.pieces.length===1")
+            q("work.clearAll()")
+            wait()
+            assert q("work.bare && work.pose.mount==='xm-disc'")
+            q("work.undo()")
+            wait()
+            click("mountRails")
+            wait()
+            click("savePlan")
+            wait("naming.opened")
+            click("overwrite")
+            wait('root.tab===0 && !root.blocked && root.named.some(p=>p.label==="通用工装" && root.hubState(p)==="synced")')
+            idx = str(q('root.named.findIndex(p=>p.label==="通用工装")'))
+            assert q('root.syncNote.includes("XM-100") && root.syncNote.includes("更换夹具")')
+            click("switch" + idx)
+            wait("nativeDone.opened")
+            assert "XM-100" in panel.findChild(QObject, "nativeTarget").property("text")
+            click("nativeClose")
+            wait("!nativeDone.visible")
+            click("design" + idx)
+            wait("work.designing && work.ready && !work.inFlight && !work.dirtyFrame")
+            assert q("work.saved && work.xm && work.pose.mount==='xm-rails' && work.pieces.length===1")
+            click("positionTab")
+            wait("root.tab===1 && work.frame && !work.inFlight && !work.dirtyFrame")
+            assert q("work.xm && work.frame.ball[2]<1")
+            click("adjust")
+            wait()
+            click("positionWm")
+            wait()
+            assert q("!work.xm && work.pieces.length===1")
+            click("positionXm")
+            wait()
+            assert q("work.xm && work.pose.mount==='xm-rails' && work.saved")
+            click("plansTab")
+            wait("root.tab===0 && !root.blocked")
+            click("newPlan")
+            wait("naming.opened")
+            assert not q("!!nameEdit.text")
+            q("naming.close();root.edit(root.named.find(p=>!!p.demo),2)")
+            wait("work.designing && !work.xm && work.factoryVise && work.ready && !work.inFlight && !work.dirtyFrame")
+            original = q("JSON.stringify(work.pose)")
+            click("mountXm")
+            wait()
+            assert q("work.xm && work.factoryVise && work.jaws && !work.mountIssue")
+            click("mountWm")
+            wait()
+            assert q("JSON.stringify(work.pose)") == original
+            print("PASS XM QML: common plan, rail default, face picking, undo, redo, save, edit, position, shared kits & exact WM return")
         assert not notes, notes
         print("PASS packaged QML, plugin version, export ZIP without library changes, contact selection, cancel, undo, round-trip, 320–1560 px, auto-save, card rename, update, remove, manual sync, XY drag, initial jaw editor, legacy pose preservation and native-only actions")
     finally:

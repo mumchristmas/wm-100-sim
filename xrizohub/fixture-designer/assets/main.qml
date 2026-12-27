@@ -15,7 +15,8 @@ Rectangle {
     readonly property int inset:width<470?10:width<800?16:24
     property string pluginVersion:""
     readonly property string collisionStatus:nativeMode?"仅供离线仿真":"夹具碰撞检测仍需实测验证"
-    readonly property string demoWarning:"技术演示 · "+collisionStatus+"。即使仿真未报警，也可能发生碰撞。请勿据此进行实际加工。"
+    property string legacyBadge:""
+    readonly property string demoWarning:(legacyBadge?legacyBadge+" · ":"")+collisionStatus+"。即使仿真未报警，也可能发生碰撞。请勿据此进行实际加工。"
     property int tab:0
     property string phase:"starting"
     property string detail:"正在核对 Hub 和夹具…"
@@ -24,6 +25,11 @@ Rectangle {
     property bool nativeMode:false
     property bool nativeReady:false
     property bool release133:false
+    property bool xmReady:false
+    function machineTitle(p) {
+        if(p && p.config && p.config.mount) return p.config.mount==="xm-disc"?"XM-100 · 圆盘面":"XM-100 · 硬轨面"
+        return "WM-100"
+    }
     readonly property bool canUse:nativeMode?nativeReady:backed
     property var nativeResult:null
     property var exportPlan:null
@@ -34,7 +40,8 @@ Rectangle {
         if(!nativeMode || !m.sync)return
         syncNote=""
         if(m.sync.synced){
-            syncNote="「"+m.sync.name+"」已写入 Hub 夹具库。请在「机床仿真 → 切换夹具」中选择，建坯后核对最终爪位。"
+            const target=m.saved && m.saved.config.mount?"XM-100":"WM-100"
+            syncNote="已写入 Hub 夹具库。请在「机床仿真」选 "+target+"，再点「更换夹具」选择「"+m.sync.name+"」。"
             const projected=m.sync.fit
             const gap=projected?(work.fitWarning(projected)?work.fitNotice(projected,(m.saved && m.saved.config && m.saved.config.layers) || []).split("\n").pop():""):m.sync.gapHint
             const note=[work.checkMismatch(m.sync.contactSize,projected)?contactMessage(m.sync):"",m.sync.review,gap].filter(Boolean).join(" ")
@@ -106,7 +113,7 @@ Rectangle {
     property int attempts:0
     readonly property bool factory:backed && !mounted && active==="factory"
     readonly property var live:plans.find(p=>isLive(p)) || null
-    readonly property string now:waiting?"正在核对…":nativeMode?(nativeReady?("原生夹具"+(pluginVersion?" · v"+pluginVersion:"")):"仅预览"):!backed?"需检查":factory?"原厂方案":live?live.label:active==="h35"?"H35 示例":planKey?"已挂载的旧版本":"历史装配"
+    readonly property string now:waiting?"正在核对…":nativeMode?(nativeReady?(pluginVersion?"v"+pluginVersion:"就绪"):"仅预览"):!backed?"需检查":factory?"原厂方案":live?live.label:active==="h35"?"H35 示例":planKey?"已挂载的旧版本":"历史装配"
     readonly property bool blocked:work.loadingFile || writing || restarting
     function isLive(p){return mounted && ((planKey===p.id && planSignature===p.signature)||(!planKey && !!p.assembly && active===p.assembly))}
     function card(key){return cards.find(c=>c.id===key)||null}
@@ -153,7 +160,7 @@ Rectangle {
     function design(key){
         if(blocked)return
         editing=null;problem="";tab=2
-        work.selectKit(key)
+        work.selectKit(key, null, xmReady && work.xm?"xm-rails":"")
         Qt.callLater(scrollStart)
     }
     // Review older snapshots without modifying their saved label, config or signature.
@@ -242,7 +249,7 @@ Rectangle {
         }else if(needsWork(p))edit(p,["缺少毛坯","未贴合台面"].indexOf(p.reason)>=0?1:2)
         else if(missingJaws(p)){
             edit(p,2)
-            problem="原生夹具需要一个固定底座和两爪或三爪。请选中元件，点「卡爪分组」。固定件可点「导出配置」保存 ZIP。"
+            problem="同步到 Hub 需要一个固定底座和两爪或三爪。请选中元件，点「卡爪分组」。固定件可点「导出配置」保存 ZIP。"
         }else ask(p)
     }
     function ask(entry){
@@ -311,7 +318,8 @@ Rectangle {
             }
             if(m.topic==="wm100.fixture"){
                 root.pluginVersion=m.version||""
-                root.release133=m.release133===true;root.nativeMode=m.native===true;root.nativeReady=m.nativeReady===true
+                root.legacyBadge=m.legacyBadge||""
+                root.xmReady=m.xmReady===true;root.release133=m.release133===true;root.nativeMode=m.native===true;root.nativeReady=m.nativeReady===true
                 root.attempts=0;root.detail=m.message;root.mounted=!!m.mounted;root.backed=!!m.backup
                 root.active=m.active||"";root.planKey=m.planKey||"";root.planSignature=m.planSignature||""
                 root.restartRequired=!root.nativeMode && m.restartRequired===true
@@ -415,11 +423,11 @@ Rectangle {
     Rectangle{
         id:header;width:parent.width;color:"white"
         readonly property int navHeight:root.width<520?49:57
-        readonly property bool stacked:root.width<1000
+        readonly property bool stacked:root.width<(root.nativeMode?640:1000)
         height:navHeight+(stacked?demoNote.height+12:0)
         RowLayout{
             x:root.inset;width:parent.width-2*x;height:header.navHeight;spacing:root.width<500?0:10
-            Heading{visible:root.width>=780;text:"WM-100";font.pixelSize:16;Layout.rightMargin:16}
+            Heading{id:pluginTitle;visible:root.width>=780;text:root.nativeMode?"夹具设计器":root.waiting?"":"WM-100";font.pixelSize:16;Layout.rightMargin:16}
             Repeater{
                 model:["夹具方案","装配定位","夹具设计/导入器"]
                 delegate:Basic.AbstractButton{
@@ -454,11 +462,11 @@ Rectangle {
             x:root.inset+(header.stacked?0:demoSlot.x)
             y:header.stacked?header.navHeight+6:Math.round((header.navHeight-height)/2)
             Rectangle{
-                width:badgeText.implicitWidth+14;height:23;radius:6;color:"#fff0d3"
-                LabelText{id:badgeText;anchors.centerIn:parent;text:"技术演示";font.pixelSize:12;font.weight:Font.DemiBold;color:"#864307"}
+                visible:root.legacyBadge!=="";width:badgeText.implicitWidth+14;height:23;radius:6;color:"#fff0d3"
+                LabelText{id:badgeText;anchors.centerIn:parent;text:root.legacyBadge;font.pixelSize:12;font.weight:Font.DemiBold;color:"#864307"}
             }
             LabelText{
-                height:23;text:root.collisionStatus;font.pixelSize:12;color:"#884912"
+                height:23;text:root.collisionStatus;font.pixelSize:12;color:root.nativeMode?root.muted:"#884912"
             }
             HoverHandler{id:demoHover}
             Basic.ToolTip{
@@ -599,7 +607,7 @@ Rectangle {
                 }
                 LabelText{
                     x:14;y:thumb.height+44;width:parent.width-28;height:20;elide:Text.ElideRight
-                    text:root.dimensions(tile.entry)+(tile.entry.config.layers && tile.entry.config.layers.length?"   ·   "+tile.entry.config.layers.length+" 个元件":"")
+                    text:(root.xmReady || tile.entry.config.mount?root.machineTitle(tile.entry)+"   ·   ":"")+root.dimensions(tile.entry)+(tile.entry.config.layers && tile.entry.config.layers.length?"   ·   "+tile.entry.config.layers.length+" 个元件":"")
                 }
                 LabelText{
                     x:14;y:thumb.height+65;width:parent.width-28;height:19;elide:Text.ElideRight;font.pixelSize:12
@@ -708,7 +716,7 @@ Rectangle {
                 }
                 LabelText{
                     visible:root.named.every(p=>p.demo);Layout.fillWidth:true;wrapMode:Text.Wrap
-                    text:"点任一原厂钳口可命名并新建方案。H35 是内置示例，可另存为自己的方案。"
+                    text:root.xmReady?"同一方案可在「C 转盘」切换机型。XM-100 默认使用硬轨面。":"点任一原厂钳口可命名并新建方案。H35 是内置示例，可另存为自己的方案。"
                 }
                 PlanGrid{visible:root.named.length>0;entries:root.named}
                 Btn{
@@ -895,7 +903,20 @@ Rectangle {
             }
             LabelText{
                 Layout.fillWidth:true;wrapMode:Text.Wrap
-                text:root.fromPreset==="table"?"给方案取个名字，然后从固定的 C 转盘和球规开始搭建。":root.fromPreset?"输入方案名称。创建后进入设计器，可按毛坯调整开口，原厂配置保持不变。":work.bare || !work.hasStock || work.hit || work.notSolid || Math.abs(work.clearance)>.001 ? "将保留当前装配。方案卡片会列出需要处理的问题。" : root.nativeMode?"保存后自动同步至 Hub 夹具库。参考毛坯用于检查装配，请在 Hub 中按相同尺寸建坯。":"保留装配、夹具姿态和毛坯位置。保存后可在「夹具方案」里载入。"
+                text:{
+                    if(root.fromPreset){
+                        if(root.xmReady)return "在装配层切换 WM-100 和 XM-100，工装和毛坯设置会保留。"
+                        return root.fromPreset==="table"?"从固定的 C 转盘和球规开始搭建。":"创建后可按毛坯调整开口，原厂配置保持不变。"
+                    }
+                    if(work.mountIssue)return "将保存本机方案。"+work.mountIssue
+                    if(work.bare || !work.hasStock || work.hit || work.notSolid || Math.abs(work.clearance)>.001)
+                        return "将保留当前装配。方案卡片会列出需要处理的问题。"
+                    if(!root.nativeMode)return "保留装配、夹具姿态和毛坯位置。保存后可在「夹具方案」里载入。"
+                    const target=root.machineTitle({config:work.pose})
+                    if(overwrite.visible && root.hubState(root.editing)==="synced" && root.editing.config.mount!==work.pose.mount)
+                        return "更新后，Hub 库中的这副夹具会改用 "+target+"。如需保留两种装法，请另存。"
+                    return "保存后按 "+target+" 同步到 Hub 夹具库。请在仿真中按参考尺寸建坯。"
+                }
             }
             RowLayout{
                 Layout.fillWidth:true;spacing:4
@@ -1094,11 +1115,11 @@ Rectangle {
                     }
                     LabelText{
                         Layout.fillWidth:true;wrapMode:Text.Wrap;color:root.ink;font.weight:Font.DemiBold
-                        text:"机床仿真   →   切换夹具   →   确定"
+                        objectName:"nativeTarget";text:"机床仿真   →   "+(root.exportPlan && root.exportPlan.config.mount?"XM-100":"WM-100")+"   →   更换夹具   →   确定"
                     }
                     LabelText{
                         Layout.fillWidth:true;wrapMode:Text.Wrap;lineHeight:1.32
-                        text:"写入夹具库不会切换当前仿真。停止仿真后按名称和编号选择，已打开的清单需重新打开。"
+                        text:"写入夹具库不会切换当前仿真。先核对机型，再按名称和编号选择。已打开的清单需重新打开。"
                     }
                     LabelText{
                         Layout.fillWidth:true;wrapMode:Text.Wrap;lineHeight:1.24

@@ -38,7 +38,7 @@ impl Fixture {
         self.host.post_message_to_ui(
             serde_json::json!({
                 "topic":"wm100.fixture","version":env!("WM100FX_VERSION"),
-                "restartRequired":s.restart_required,
+                "legacyBadge":"技术演示","restartRequired":s.restart_required,
                 "restarting":self.session.restarting.is_some(),"restartError":self.session.restart_error,
                 "active":s.selection,"planKey":key,"planSignature":sign,"phase":s.phase,"message":s.message,"backup":s.backup,"mounted":s.watch.is_some()
             })
@@ -56,16 +56,20 @@ impl XrizoPlugin for Fixture {
             c_str_ptr!("wm_fixture_designer")
         },
         name: if cfg!(feature = "native-preview") {
-            c_str_ptr!("WM-100 原生夹具 · 技术演示")
+            c_str_ptr!("夹具设计器")
         } else if cfg!(feature = "replica") {
             c_str_ptr!("WM-100 偏心副本测试")
         } else {
             c_str_ptr!("WM-100 夹具定位 · 技术演示")
         },
         version: c_str_ptr!(env!("WM100FX_VERSION")),
-        author: c_str_ptr!("WM-100 Fixture Designer"),
+        author: if cfg!(feature = "native-preview") {
+            c_str_ptr!("Fixture Designer")
+        } else {
+            c_str_ptr!("WM-100 Fixture Designer")
+        },
         description: if cfg!(feature = "native-preview") {
-            c_str_ptr!("技术演示，适用于 Hub 1.3.3 正式版（水冷机型）。保存方案后自动同步到 Hub 夹具库，可在「机床仿真」中切换夹具。碰撞报警仅供离线核对。请勿据此进行实际加工。")
+            c_str_ptr!("导入 STEP 或 STL，组合夹具并设置毛坯位置。保存后自动同步到 Hub 夹具库。支持 Hub 1.3.4 正式版的 WM-100 和 XM-100，兼容 Hub 1.3.3 正式版的 WM-100。碰撞报警仅供离线核对。请勿据此进行实际加工。")
         } else {
             c_str_ptr!("技术演示，仅限 XrizoHub 1.3.1 水冷版离线仿真。夹具碰撞检测仍需实测验证。即使仿真未报警，也可能发生碰撞。请勿据此进行实际加工。支持 STEP / STL 导入、卡爪开合、夹持基准面和仿真 G54 预览。")
         },
@@ -73,7 +77,7 @@ impl XrizoPlugin for Fixture {
         entry_qml: c_str_ptr!("assets/main.qml"),
         category: c_str_ptr!("仿真"),
         tooltip: if cfg!(feature = "native-preview") {
-            c_str_ptr!("技术演示 · 仅供离线仿真")
+            c_str_ptr!("夹具设计器 · 仅供离线仿真")
         } else {
             c_str_ptr!("技术演示 · 夹具碰撞检测仍需实测验证")
         },
@@ -157,7 +161,7 @@ impl XrizoPlugin for Fixture {
                 )
             {
                 self.host.post_message_to_ui(
-                    serde_json::json!({"topic":command, "error":"请先核对Hub 1.3.3 正式版（水冷机型）。"})
+                    serde_json::json!({"topic":command, "error":"请先核对 Hub 版本和机型资源。"})
                         .to_string(),
                 );
                 return XRIZO_OK;

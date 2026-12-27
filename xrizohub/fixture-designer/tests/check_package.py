@@ -80,7 +80,7 @@ def check(path):
         assert z.read("manifest.xml") == (ROOT / ("manifest-native.xml" if native else "manifest.xml")).read_bytes()
         assert len(z.namelist()) == len(set(z.namelist()))
         for rel in ("assets/main.qml", "assets/Position.qml",
-                    "assets/Placement.js", "assets/Handles.qml", "assets/JawControl.qml"):
+                    "assets/Placement.js", "assets/Handles.qml", "assets/JawControl.qml", "assets/MountChoice.qml"):
             assert z.read(rel) == (ROOT / rel).read_bytes()
         for key, src in MASTERS.items():
             assert z.read(f"assets/examples/WM100FX_{key}.step") == src.read_bytes()
@@ -91,10 +91,18 @@ def check(path):
         guard_name = "bin/win32-x64/WM100FX-Guard.exe"
         assert {k for k in z.namelist() if k.startswith("bin/")} == ({binary} if native else {binary, guard_name})
         raw = dll.read_bytes()
-        for field, message in (("displayNameZh", "技术演示"), ("descriptionZh", "碰撞报警仅供离线核对" if native else "夹具碰撞检测仍需实测验证")):
+        for field, message in (("displayNameZh", "夹具设计器" if native else "技术演示"), ("descriptionZh", "碰撞报警仅供离线核对" if native else "夹具碰撞检测仍需实测验证")):
             label = manifest.findtext(field)
             assert message in label and label.encode("utf-8") in raw
-        assert "Technology Demo" in manifest.findtext("displayNameEn")
+        if native:
+            assert manifest.findtext("displayNameZh") == "夹具设计器"
+            assert manifest.findtext("displayNameEn") == "Fixture Designer"
+            for member in z.namelist():
+                if member.endswith((".xml", ".qml", ".js", ".dll")):
+                    payload = z.read(member)
+                    assert "技术演示".encode() not in payload and b"technology demo" not in payload.lower(), member
+        else:
+            assert "Technology Demo" in manifest.findtext("displayNameEn")
         assert "physical validation" in manifest.findtext("descriptionEn")
         assert b"WM100_TEST_HOME" not in raw
         if native:
@@ -109,7 +117,8 @@ def check(path):
                     data = z.read(member)
                     assert not re.search(rb"1\.3\.\d+-\d+|1\.3\.2\b", data), member
                     assert not any(word.encode() in data for word in ("研发版", "内部开发版")), member
-            assert "Hub 1.3.3 正式版" in manifest.findtext("descriptionZh")
+            for value in ("Hub 1.3.3 正式版", "Hub 1.3.4 正式版", "XM-100", "WM-100"):
+                assert value in manifest.findtext("descriptionZh")
             assert b"WM100FX-Guard.exe" not in raw and b"placement.nativePoll" in raw
             assert not any(k.lower().endswith((".exe", ".nc", ".xrfixture")) for k in z.namelist())
         else:
@@ -133,7 +142,7 @@ def check(path):
             bridge.close()
             import _ctypes
             _ctypes.FreeLibrary(bridge.lib._handle)
-    print(f"PASS {name} archive, demo notices, STEP masters, runtime files, ABI v3 and eight presets")
+    print(f"PASS {name} archive, display name, simulation notice, STEP masters, runtime files, ABI v3 and eight presets")
 
 
 if __name__ == "__main__":

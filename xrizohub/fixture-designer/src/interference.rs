@@ -50,9 +50,9 @@ struct Gauge {
     hi: V,
 }
 pub(super) fn check(group: usize, pose: &Pose, extra: &[Solid]) -> bool {
-    static G: OnceLock<Gauge> = OnceLock::new();
-    let g = G.get_or_init(|| {
-        let s = &scene().solids[1];
+    static G: [OnceLock<Gauge>; 3] = [const { OnceLock::new() }; 3];
+    let g = G[pose.deck as usize].get_or_init(|| {
+        let s = &pose.fixed.solids[1];
         let mut lo = [f32::INFINITY; 3];
         let mut hi = [f32::NEG_INFINITY; 3];
         for p in &s.points {
@@ -71,7 +71,7 @@ pub(super) fn check(group: usize, pose: &Pose, extra: &[Solid]) -> bool {
                 .collect(),
         }
     });
-    if (0..3).any(|k| pose.hi[k] < g.lo[k] || pose.lo[k] > g.hi[k]) {
+    if !pose.deck.xm() && (0..3).any(|k| pose.hi[k] < g.lo[k] || pose.lo[k] > g.hi[k]) {
         return false;
     }
     for s in scene().solids.iter().chain(extra) {
@@ -86,7 +86,10 @@ pub(super) fn check(group: usize, pose: &Pose, extra: &[Solid]) -> bool {
         let mut inside = 0;
         for t in &s.faces {
             let f = Tri::new(t.map(|k| points[k]));
-            if f.hits(scene().ball, add(scene().ball, [515.15, 36.71, 42.17])) {
+            if f.hits(
+                pose.fixed.ball,
+                add(pose.fixed.ball, [515.15, 36.71, 42.17]),
+            ) {
                 inside += 1;
             }
             if !f.overlaps(g.lo, g.hi) {

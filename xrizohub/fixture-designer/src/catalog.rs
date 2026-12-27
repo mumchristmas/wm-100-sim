@@ -364,7 +364,7 @@ pub(super) fn save(viewer: &Viewer, v: &Value) -> ResultX<Value> {
     };
     let b = &v["config"]["blank"];
     if b.is_object() && b["included"] != false && layers::populated(g, &v["config"]) {
-        let xy = mount::stock(Some(b), pose.offset)?;
+        let xy = pose.stock(b)?;
         if cfg!(feature = "native-preview") {
             // Hub moves the stock only. A placement offset is not a work offset.
             o["stockOffsetXY"] = json!(xy);

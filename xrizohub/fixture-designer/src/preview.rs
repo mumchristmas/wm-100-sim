@@ -8,12 +8,17 @@ use serde_json::{json, Value};
 use std::sync::OnceLock;
 #[path = "cones.rs"]
 mod cones;
+#[path = "deck.rs"]
+mod deck;
 #[path = "import.rs"]
 mod importer;
 #[path = "inspect.rs"]
 mod inspect;
 #[path = "interference.rs"]
 mod interference;
+#[path = "landing.rs"]
+mod landing;
+use deck::Deck;
 pub use importer::Viewer;
 #[path = "export.rs"]
 mod export;
@@ -173,6 +178,8 @@ fn valid(v: &Value) -> ResultX<()> {
     Ok(())
 }
 struct Pose {
+    deck: Deck,
+    fixed: &'static Scene,
     r: [V; 3],
     t: V,
     lo: V,
@@ -183,6 +190,8 @@ struct Pose {
 impl Pose {
     fn new(group: usize, v: &Value, extra: &[Solid]) -> ResultX<Self> {
         valid(v)?;
+        let deck = Deck::parse(v)?;
+        let fixed = deck.fixed()?;
         let r = matrix(
             v["normal"].as_str().unwrap(),
             v["rotation"].as_f64().unwrap() as f32,
@@ -210,6 +219,8 @@ impl Pose {
         };
         let t = sub(offset, apply(r, reference));
         Ok(Self {
+            deck,
+            fixed,
             r,
             t,
             lo: add(lo, t),
@@ -300,9 +311,21 @@ impl Camera {
         } else {
             let top = (full * l + (if v["exploded"] == true { 41. } else { 63. }) * u.abs())
                 .max(83. * u.abs() + 15. * l);
-            let bottom = -78. * u.abs() - 21. * l;
+            // Frame both XM views around the same physical table. Only the
+            // fixture and stock should move when the user changes support.
+            let below = if pose.deck.xm() {
+                15.5 + deck::RISE
+            } else {
+                21.
+            };
+            let bottom = -78. * u.abs() - below * l;
             let sc = (w as f32 / 190.).min(h as f32 / (top - bottom + 22.)) * zoom;
-            (sc, (top + bottom) * 0.5)
+            let shift = if pose.deck == Deck::Disc {
+                deck::RISE * l
+            } else {
+                0.
+            };
+            (sc, (top + bottom) * 0.5 + shift)
         };
         Self {
             axes,
@@ -489,9 +512,9 @@ impl Raster {
 // Stock is a preview solid only. Hub creates its own stock after loading NC.
 // Do not bake this body into the fixture STL or its collision mesh.
 fn blank_geometry(b: &Value, pose: &Pose) -> ResultX<Solid> {
-    let xy = crate::mount::stock(Some(b), pose.offset)?;
-    let x = (xy[0] + crate::mount::RESIDUAL[0]) as f32;
-    let y = (xy[1] + crate::mount::RESIDUAL[1]) as f32;
+    let xy = pose.stock(b)?;
+    let x = (xy[0] + pose.deck.residual()[0]) as f32;
+    let y = (xy[1] + pose.deck.residual()[1]) as f32;
     let size = |key: &str| -> ResultX<f32> {
         let n = number(&b[key], 500.)?;
         ensure(n > 0., "请输入正的毛坯尺寸")?;
@@ -562,7 +585,7 @@ fn draw_scene(
         rgb: vec![if small { [255, 255, 255] } else { BG }; size],
     };
     let mut slot = 0;
-    for solid in scene().solids.iter().chain(extra).chain(blank) {
+    for solid in pose.solids().chain(extra).chain(blank) {
         if solid.group != group && (small || solid.group > 1) {
             continue;
         }
@@ -724,8 +747,8 @@ impl Viewer {
             let img = draw(group, &pose, &cam, false, &selected, None)?;
             return Ok(
                 json!({"png":img,"origin":cam.coords([0.;3]),"pivot":cam.coords(pose.offset),
-                "scale":cam.scale/cam.aa as f32,"residual":mount::RESIDUAL,"wcs":mount::WCS,
-                "delta":mount::fixture_delta(pose.offset[0],pose.offset[1])}),
+                "scale":cam.scale/cam.aa as f32,"residual":pose.deck.residual(),"wcs":mount::WCS,
+                "delta":pose.delta()}),
             );
         }
         if command == "placement.preview" {
@@ -793,6 +816,9 @@ impl Viewer {
             } else {
                 extra
             };
+            let stock_blocked = blank
+                .as_ref()
+                .is_some_and(|s| landing::stock_blocked(&pose, s));
             let mut display = blank;
             if exploded {
                 if let Some(body) = &mut display {
@@ -811,6 +837,7 @@ impl Viewer {
             let fingerprint = json!([
                 group,
                 v["key"],
+                c["mount"],
                 pose.t,
                 pose.r,
                 c["blank"]["round"],
@@ -824,8 +851,17 @@ impl Viewer {
                 .as_ref()
                 .filter(|(key, _)| v["fast"] == true && key == &fingerprint)
                 .map(|(_, h)| *h);
-            let collision = hit.unwrap_or_else(|| interference::check(group, &pose, extra));
-            self.gauge_cache.replace(Some((fingerprint, collision)));
+            let (collision, mut landing_issue) = hit.unwrap_or_else(|| {
+                (
+                    interference::check(group, &pose, extra),
+                    landing::issue(group, &pose, extra),
+                )
+            });
+            self.gauge_cache
+                .replace(Some((fingerprint, (collision, landing_issue))));
+            if landing_issue.is_empty() && stock_blocked {
+                landing_issue = landing::STOCK;
+            }
             let mut map = picking.then(|| seat::Picker::new(v, group, &selected, &cam));
             #[cfg(feature = "native-preview")]
             if contact_pick {
@@ -855,10 +891,10 @@ impl Viewer {
             "selectContact":contact_pick,"contactOptions":contact_options,"contactSize":contact_size,"contactError":contact_error,
             "fit":fit,"selectSeat":picking,"baseTop":base_top,"seatHeight":seat_height,"seatError":seat_error,"jawDraft":v["motionEditor"]==true,
             "topStock":v["topStock"]==true,"span":span,"travel":travel,"solidStock":display.is_some(),"viewSize":cam.viewport,"raster":[cam.w/cam.aa,cam.h/cam.aa],"fast":cam.aa==1,
-            "residual":crate::mount::RESIDUAL, "wcs":crate::mount::WCS,
-            "delta":crate::mount::fixture_delta(pose.offset[0], pose.offset[1]),
-            "scale":cam.scale*cam.viewport[0] as f32/cam.w as f32,"axes":axes,"gauge":cam.coords(scene().ball),
-            "ball":scene().ball,"collision":collision,"datum":pose.reference,"r":pose.r,"t":pose.t,"bounds":[pose.lo,pose.hi]}),
+            "residual":pose.deck.residual(), "wcs":crate::mount::WCS,
+            "delta":pose.delta(),
+            "scale":cam.scale*cam.viewport[0] as f32/cam.w as f32,"axes":axes,"gauge":cam.coords(pose.fixed.ball),
+            "ball":pose.fixed.ball,"collision":collision,"mountIssue":landing_issue,"datum":pose.reference,"r":pose.r,"t":pose.t,"bounds":[pose.lo,pose.hi]}),
             );
         }
         let dir = platform::local_data()?.join("WM100FX-Placement");

@@ -17,6 +17,7 @@ Item {
     property real angleDelta:0
     property int pickRequest:0
     property int hoverRequest:0
+    property string pickedMount:""
     property real holdHeight:0
     property string target:""
     readonly property string targetName:action==="stack" && target?((bench.supports(held).find(a=>a.id===target)||{}).title||""):""
@@ -50,8 +51,8 @@ Item {
     }
     function press(m) {
         initialYaw=bench.yaw;initialPitch=bench.pitch
-        start=Qt.point(m.x,m.y);current=start;action="orbit";onVise=false
-        if(!bench.designing || m.button!==Qt.LeftButton || !bench.frame || (!bench.pieces.length && !bench.factoryVise))return
+        start=Qt.point(m.x,m.y);current=start;action="orbit";onVise=false;pickedMount=""
+        if(!bench.designing || m.button!==Qt.LeftButton || !bench.frame || (!bench.xm && !bench.pieces.length && !bench.factoryVise))return
         action="waiting";pickRequest=bench.seq+1
         bench.request("pick",{view:bench.frame.seq,x:m.x/width,y:m.y/height})
     }
@@ -73,7 +74,14 @@ Item {
         action=click?"":"orbit"
         if(m.error || !m.hit)return
         if(m.hit==="vise"){onVise=true;bench.selectPart("vise");return}
-        if(m.hit==="table"){if(click)bench.selectPart("table");return}
+        if(m.hit==="table"){
+            if(bench.xm && !bench.exploded && m.mount) {
+                if(click)bench.chooseMount(m.mount)
+                else pickedMount=m.mount
+            }
+            if(click)bench.selectPart("table")
+            return
+        }
         bench.selectPart(m.hit)
         if(!click){
             const p=current
@@ -91,6 +99,7 @@ Item {
         if(action==="waiting" || action==="click" || action==="drop" || action==="")return
         if(Math.abs(dx)+Math.abs(dy)<2 && !changed)return
         if(action==="orbit"){
+            pickedMount=""
             bench.viewId=-1
             bench.yaw=(initialYaw-dx*.58)%360
             bench.pitch=Math.min(90,Math.max(bench.placing?18:-85,initialPitch+dy*.48))
@@ -132,7 +141,10 @@ Item {
         bench.patchPart(held,patch,true)
     }
     function release(p,mods){
-        if(action==="waiting"){action="click";return}
+        const tap=Math.abs(p.x-start.x)+Math.abs(p.y-start.y)<3
+        if(action==="waiting"){action=bench.xm && !tap?"":"click";return}
+        if(action==="orbit" && tap && pickedMount)bench.chooseMount(pickedMount)
+        pickedMount=""
         if(action==="stack"){
             action="drop";pickRequest=bench.seq+1
             bench.request("pick",{view:bench.frame.seq,x:p.x/width,y:p.y/height,exclude:held})

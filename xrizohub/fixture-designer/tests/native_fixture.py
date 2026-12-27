@@ -21,7 +21,9 @@ from abi import Bridge, TEST_APP, labenv
 from portable import ASSET, BUILD, DECK, ENGINE, ORIGIN, PINS, import_file, sha
 
 NATIVE_DLL = BUILD / "native/lab/release/wm_fixture_designer.dll"
-RELEASE = sha(ORIGIN / "XrizoHub.exe") == PINS["native_release"]["binaries"]["XrizoHub.exe"]
+HOST_SHA = sha(ORIGIN / "XrizoHub.exe")
+XM = HOST_SHA == PINS["native_134"]["binaries"]["XrizoHub.exe"]
+RELEASE = XM or HOST_SHA == PINS["native_release"]["binaries"]["XrizoHub.exe"]
 
 
 def lab(tmp):
@@ -29,17 +31,31 @@ def lab(tmp):
     (tmp / "isolated-only.test").touch()
     hub = tmp / TEST_APP
     pins = PINS["native_preview"]
-    binaries = PINS["native_release"]["binaries"] if RELEASE else pins["binaries"]
+    binaries = PINS["native_134" if XM else "native_release"]["binaries"] if RELEASE else pins["binaries"]
     expected = {**binaries, **{(DECK / p).as_posix(): h for p, h in
                 (PINS["standard"]["files"] | pins["separate_parts"]).items()}}
     assert len(expected) == 45
+    if XM:
+        expected.update({"resource/MachineModel/AirCooling/" + k: h for k, h in PINS["native_134"]["air"].items()})
+        assert len(expected) == 50
     for name, h in expected.items():
         assert sha(ORIGIN / name) == h, name
         (hub / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ORIGIN / name, hub / name)
     sample = hub / "extension/sample/official_step_mesh-renamed.xrext"
-    sample.parent.mkdir(parents=True)
-    shutil.copyfile(next((ORIGIN / "extension/sample").glob("official_step_mesh*.xrext")), sample)
+    source = next((ORIGIN / "extension/sample").glob("official_step_mesh*.xrext"), None)
+    if source:
+        sample.parent.mkdir(parents=True)
+        shutil.copyfile(source, sample)
+    else:
+        # The installed Hub may only have the verified plugin under redirected Documents.
+        rel = Path("XrizoHub/Extensions/official_step_mesh-1.0.0/bin/win32-x64")
+        origin = Path(os.environ.get("WM_DOCS", Path.home() / "Documents")) / rel
+        cached = tmp / "Documents" / rel
+        cached.mkdir(parents=True)
+        for name, digest in ENGINE.items():
+            assert sha(origin / name) == digest
+            shutil.copyfile(origin / name, cached / name)
     shadow = tmp / "影子插件 A/临时加载/wm_fixture_native.dll"
     shadow.parent.mkdir(parents=True)
     assert b"WM100_TEST_HOME" in NATIVE_DLL.read_bytes()
@@ -107,15 +123,17 @@ def order(raw):
     return np.sort(np.ascontiguousarray(raw).reshape(-1, 9).view("V36").reshape(-1))
 
 
-def sim_coords(mesh):
+def sim_coords(mesh, mount=None):
     out = mesh[:, :, [1, 0, 2]].copy()
-    out[:, :, 0] -= np.float32(79.5)
-    out[:, :, 1] = -out[:, :, 1] - np.float32(90.5)
-    out[:, :, 2] -= np.float32(197.09)
+    x, y, z = (79.9238, 89.9414, 187.34175 if mount == "xm-rails" else 202.34175) if mount else (79.5, 90.5, 197.09)
+    out[:, :, 0] -= np.float32(x)
+    out[:, :, 1] = -out[:, :, 1] - np.float32(y)
+    out[:, :, 2] -= np.float32(z)
     return out
 
 
 def validate(ui, row, result, count=2):
+    mount = row["config"].get("mount")
     path = Path(result["path"])
     assert result["synced"] and path.parent == Path(os.environ["WM100_TEST_HOME"]) / "Documents/XrizoHub/Data/Fixture"
     assert path.name == result["file"] and path.name.startswith("WM100FX_") and path.suffix == ".xrfixture"
@@ -125,9 +143,10 @@ def validate(ui, row, result, count=2):
     with ZipFile(path) as archive:
         assert archive.testzip() is None
         root = ET.fromstring(archive.read("fixture.xml"))
-        assert root.tag == "fixture" and root.get("schemaVersion") == "2" and root.get("machineType") == "0"
+        assert root.tag == "fixture" and root.get("schemaVersion") == "2" and root.get("machineType") == ("1" if mount else "0")
+        assert root.get("description") == ("XM-100" if mount else "WM-100") + " · 离线仿真"
         assert root.get("fixtureUid") == result["uid"] and root.get("pluginId") == "wm_fixture_native"
-        assert root.get("displayName") == result["name"] and result["name"].startswith(row["label"] + " · ")
+        assert root.get("displayName") == result["name"] and result["name"].startswith(("XM-100 · " if mount else "") + row["label"] + " · ")
         assert archive.read("preview.png") == base64.b64decode(result["image"].split(",", 1)[1])
         refs = root.findall(".//*[@sha256]")
         paths = {"fixture.xml", "preview.png", "config/fixture.json"}
@@ -148,6 +167,7 @@ def validate(ui, row, result, count=2):
         assert sum(map(len, body)) == result["triangles"]
         config = json.loads(archive.read("config/fixture.json"))
         assert config["name"] == result["name"] and config["fixtureType"] == count - 2
+        assert config["machineType"] == int(bool(mount)) and config["railFiles"] == config["collisionRailFiles"] == []
         assert config["keepCalibrationSphere"] and config["stockPlacementAuto"] is False
         assert config["stockShape"] == int(row["config"]["blank"]["round"])
         assert config["stockHeight"] == row["config"]["blank"]["h"]
@@ -179,11 +199,11 @@ def validate(ui, row, result, count=2):
             assert assembly["config"]["contacts"] == row["config"]["contacts"]
             assert "jawBaseStockSize" not in assembly
             assert assembly["inspectionPlaneSpacingMm"] == result["contactSize"]
-        stock = sim_coords(read_mesh(design.read("WM100FX_stock.stl"))).reshape(-1, 3)
+        stock = sim_coords(read_mesh(design.read("WM100FX_stock.stl")), mount).reshape(-1, 3)
         desired = (stock.min(0) + stock.max(0)) * 0.5
         desired[2] = stock[:, 2].min()
         assert np.allclose(desired, bottom, atol=0.00005, rtol=0)
-        assert np.array_equal(order(sim_coords(np.concatenate(parts))), order(np.concatenate(body)))
+        assert np.array_equal(order(sim_coords(np.concatenate(parts), mount)), order(np.concatenate(body)))
     return config, body
 
 
@@ -236,7 +256,7 @@ def suite(tmp):
         ui.enable()
         ui.smoke()
         status = ui.do(phase="native")
-        assert status["release133"] == RELEASE
+        assert status["release133"] == RELEASE and status["xmReady"] == XM
         assert status["nativeReady"] and not any(status[k] for k in ("backup", "mounted", "restartRequired"))
         for op in (b"placement.switch", b"placement.apply", b"fixture.factory", b"fixture.restart", b"fixture.h35"):
             assert ui.call("invoke", ui.obj, op, b'{"confirmed":true}') != 0

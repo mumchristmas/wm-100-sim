@@ -1,5 +1,5 @@
 //! File exchange only. Independent of Hub handles, Win32, UI state and CAD sources.
-//! Geometry arrives already positioned in the WaterCooling model frame (millimetres).
+//! Geometry arrives already positioned in the selected machine model frame (millimetres).
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read, Seek, Write};
@@ -14,6 +14,7 @@ pub struct Body {
     pub axis: Option<Point>,
 }
 pub struct Setup<'a> {
+    pub xm: bool,
     pub plan_id: &'a str,
     pub label: &'a str,
     pub plugin: &'a str,
@@ -58,9 +59,9 @@ pub(crate) fn matches_manifest(stream: impl Read + Seek, uid: &str, name: &str) 
     }
     let mut text = String::new();
     entry.take(32769).read_to_string(&mut text).is_ok() && text.len() <= 32768 &&
-        text.lines().nth(1).is_some_and(|line|line.starts_with(&format!(
-            "<fixture formatVersion=\"1\" schemaVersion=\"2\" fixtureUid=\"{uid}\" displayName=\"{}\" machineType=\"0\" pluginId=\"wm_fixture_native\" ",
-            xml(name))))
+        text.lines().nth(1).is_some_and(|line|[0,1].into_iter().any(|machine|line.starts_with(&format!(
+            "<fixture formatVersion=\"1\" schemaVersion=\"2\" fixtureUid=\"{uid}\" displayName=\"{}\" machineType=\"{machine}\" pluginId=\"wm_fixture_native\" ",
+            xml(name)))))
 }
 fn uid(hash: &str) -> String {
     // Deterministic UUIDv8. No user paths, timestamps or random installation id.
@@ -274,8 +275,10 @@ pub fn encode(s: &Setup<'_>, cancel: &AtomicBool) -> R<Archive> {
     if !span.is_finite() || span <= 0. {
         return Err("参考毛坯跨度无效。".into());
     }
+    let machine = u8::from(s.xm);
+    let model = if s.xm { "XM-100" } else { "WM-100" };
     let config = json!({
-        "version":1,"schemaVersion":2,"machineType":0,
+        "version":1,"schemaVersion":2,"machineType":machine,
         "fixtureType":if jaws.len()==3 {1} else {0},
         "stockShape":i32::from(s.round),"stockConstraint":i32::from(s.round),
         "previewDatum":"baseTop","center":[0,0,0],"translation":[0,0,0],
@@ -304,13 +307,18 @@ pub fn encode(s: &Setup<'_>, cancel: &AtomicBool) -> R<Archive> {
     .as_bytes());
     let uid = uid(&identity);
     // Different revisions must be distinguishable even in a name-keyed host library.
-    let name = format!("{} · {}", label, &identity[..8]);
+    let name = format!(
+        "{}{} · {}",
+        if s.xm { "XM-100 · " } else { "" },
+        label,
+        &identity[..8]
+    );
     let mut config = config;
     config["name"] = json!(name);
     let cfg = serde_json::to_vec_pretty(&config)?;
     let xml = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-        <fixture formatVersion=\"1\" schemaVersion=\"2\" fixtureUid=\"{uid}\" displayName=\"{}\" machineType=\"0\" pluginId=\"{}\" pluginVersion=\"{}\" description=\"WM-100 · 离线仿真技术演示\">\n  \
+        <fixture formatVersion=\"1\" schemaVersion=\"2\" fixtureUid=\"{uid}\" displayName=\"{}\" machineType=\"{machine}\" pluginId=\"{}\" pluginVersion=\"{}\" description=\"{model} · 离线仿真\">\n  \
         <config path=\"config/fixture.json\" sha256=\"{}\" mime=\"application/json\"/>\n  \
         <preview path=\"preview.png\" sha256=\"{preview_hash}\" mime=\"image/png\" width=\"{width}\" height=\"{height}\"/>\n  \
         <models>\n{models}  </models>\n</fixture>\n",

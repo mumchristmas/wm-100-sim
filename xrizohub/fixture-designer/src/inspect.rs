@@ -44,12 +44,7 @@ fn output(
     // Fit the actual projected silhouette, including tall stacks and the stock.
     let mut lo = [f32::INFINITY; 2];
     let mut hi = [f32::NEG_INFINITY; 2];
-    for solid in scene()
-        .solids
-        .iter()
-        .chain(parts.iter())
-        .chain(blank.iter())
-    {
+    for solid in pose.solids().chain(parts.iter()).chain(blank.iter()) {
         if solid.group > 1 && solid.group != g {
             continue;
         }
@@ -80,6 +75,7 @@ fn output(
     if !card {
         return Ok(json!({"png":png,"fit":fit,"contactSize":contact_size}));
     }
+    let landing_issue = landing::issue(g, pose, parts);
     let (reason, detail) = if !populated {
         ("待装配", "请先添加工装元件".into())
     } else if !parts.closed {
@@ -97,6 +93,13 @@ fn output(
                 names.join("、")
             },
         )
+    } else if !landing_issue.is_empty() {
+        ("安装面待调整", landing_issue.into())
+    } else if blank
+        .as_ref()
+        .is_some_and(|s| landing::stock_blocked(pose, s))
+    {
+        ("毛坯干涉", landing::STOCK.into())
     } else if !included {
         ("缺少毛坯", "请先在装配定位中添加毛坯".into())
     } else if pose.lo[2].abs() > 0.001 {

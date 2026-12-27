@@ -25,7 +25,7 @@ LEGACY_VERSION = ET.parse(HERE / "manifest.xml").findtext("version")
 
 def plugin_version(native):
     return PACKAGE["version"] if native else LEGACY_VERSION
-UI = ("assets/main.qml", "assets/Handles.qml", "assets/Position.qml", "assets/Placement.js", "assets/JawControl.qml")
+UI = ("assets/main.qml", "assets/Handles.qml", "assets/Position.qml", "assets/Placement.js", "assets/JawControl.qml", "assets/MountChoice.qml")
 GUARD = "WM100FX-Guard.exe"
 LIB = NAME + ".dll"
 NATIVE = "wm_fixture_native"
@@ -111,7 +111,7 @@ def main():
     parser.add_argument("--test-hub", type=Path, metavar="DIR", nargs="?", const=Path("."),
                         help="Run isolated tests with the matching stock Hub directory")
     parser.add_argument("--native-preview", action="store_true",
-                        help="Build the native fixture library package for XrizoHub 1.3.3")
+                        help="Build the native fixture library package for XrizoHub 1.3.3 / 1.3.4")
     parser.add_argument("--test-panel", action="store_true",
                         help="Test packaged native QML offscreen (requires PySide6 and --test-hub)")
     parser.add_argument("--out", type=Path, help="Choose an output directory")
@@ -144,7 +144,7 @@ def main():
     if args.test_hub:
         compile_pair(cad, isolated=True, native=native)
         env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET), WM100_HUB_DIR=str(args.test_hub.resolve()))
-        tests = ("native_fixture.py", "native_sync.py") if native else ("lifecycle.py", "portable.py")
+        tests = ("native_fixture.py", "native_sync.py", "native_xm.py") if native else ("lifecycle.py", "portable.py")
         for test in tests:
             subprocess.run([sys.executable, "-B", "tests/" + test], cwd=HERE, env=env, check=True)
 

@@ -19,8 +19,11 @@ class Bridge:
         assert self.call('create',c.byref(self.table),None,c.byref(self.obj))==0 and self.obj.value
         info=Info(c.sizeof(Info))
         manifest = "manifest-native.xml" if expected_id == b"wm_fixture_native" else "manifest.xml"
-        version = ET.parse(Path(__file__).resolve().parents[1] / manifest).findtext("version").encode()
+        metadata = ET.parse(Path(__file__).resolve().parents[1] / manifest)
+        version = metadata.findtext("version").encode()
         assert self.call('get_info',self.obj,c.byref(info))==0 and info.abi==3 and info.version==version and info.id==expected_id
+        if expected_id == b"wm_fixture_native":
+            assert info.name == metadata.findtext("displayNameZh").encode("utf-8")
     def call(self,n,*args):
         return getattr(self.lib,'xrizo_plugin_'+n)(*args)
     def enable(self):

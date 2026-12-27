@@ -1,4 +1,25 @@
 {
+  "native_134": {
+    "distribution": "1.3.4",
+    "binaries": {
+      "XrizoHub.exe": "6dac63d8afe684c45cdc2e6e8e5b3749200f7b85ee0138336e39853f4523bdb5",
+      "CModule3DView.dll": "30060ace43e2a97d236a6e54ce98f7beb1ce6cd37bea6063103c8a024e6a5f0b",
+      "XMachineMainWindow.dll": "cbc6827eaf0bfc6c7078b3dd08a90fdcf71c97e3f7434094e0946baec14d7591",
+      "plugins/CamPluginMTSim/CamPluginMTSim.dll": "c2ba0c902d6ab90567f79e5367aef496aef610998e402412ff416ed6408657da",
+      "CNCSim.dll": "105e062a50f03600873324b022799c09424767ecfde1699eb7507ec32d9353e1",
+      "XCamFixtureAPI.dll": "c53da875953031c7f68b98b295fd763641f3bbe134fa16a26d980f2c5980c1f3",
+      "XrizoPluginAbiPreview.dll": "dda59bdb5fcc8a5e1055c348d0003bd9ce5733f971c7f61d4297396f0af663b7",
+      "XCamPlugin.dll": "062693cd4e3a0609493ded657adeac223cae8151bf1492455a51f9ca8c112198",
+      "XStockCore.dll": "48ec9eb45e56d017557f6ecae78e3ef790f773e56e1f053f6fa143781364badc"
+    },
+    "air": {
+      "CNCSim_fixture/base.stl": "fd3a435728b3e050c5ea8bf1524cd08808ebe87273aa6986dbe04c6e01796652",
+      "CNCSim_fixture/calibration_sphere.stl": "a00effc93b83a63712f17685c7887ca836b544db1fca38b153a34cf9e14e8d27",
+      "collision_model/base.stl": "4c5b0850f1cfe86924a72e74d9d9f78b3c1fced0a765b8ae718f11c5549c3e18",
+      "collision_model/calibration_sphere.stl": "e224c0b88841daf2b16c1409411bb94880fed956a28d4c2d797a06dec4f2f75a",
+      "config/Config3D.ini": "65bb55ad50db46f0cf2d70997796d40061ed4d993522b5c1a5783cee5d529ef1"
+    }
+  },
   "native_release": {
     "distribution": "1.3.3",
     "binaries": {
